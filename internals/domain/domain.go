@@ -1,0 +1,57 @@
+package domain
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+type FilesMd struct {
+	Name     string
+	Path     string
+	Type     string
+	Contents []byte
+}
+
+type WatcherCreateData struct {
+	CreateChan chan string
+	EventChan  chan EventData
+	AllFiles   []FilesMd
+	Ticker     *time.Ticker
+}
+
+type WatcherData struct {
+	Cancel context.CancelFunc
+	Wg     *sync.WaitGroup
+}
+
+// Event types
+
+type Event string
+
+func (e Event) String() string {
+	return string(e)
+}
+
+var Sync Event = "sync"
+var Update Event = "update"
+var Created Event = "created"
+var Deleted Event = "deleted"
+var Renamed Event = "renamed"
+var Written Event = "written"
+var UpdateData Event = "update_data"
+var NewSuite Event = "new_suite"
+
+// Event data
+
+type EventData struct {
+	Path      string
+	RootName  string
+	Data      []byte
+	Name      Event
+	RenamedTo string
+	Target    string
+	FileType  string
+	Err       error
+	FilesData []FilesMd
+}
