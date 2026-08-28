@@ -8,6 +8,7 @@ type Http struct {
 	Response  string `json:"response"`
 	Id        string `json:"id"`
 	SuiteName string `json:"suiteName"`
+	Status    StatusResp
 }
 
 type Suite struct {
@@ -75,4 +76,10 @@ type SyncResp struct {
 
 type AliveReq struct {
 	Ip string `json:"ip"`
+}
+
+type StatusResp struct {
+	DeamonStatus      string   `json:"deamonStatus"`
+	FilesWatching     []string `json:"filesWatching"`
+	ConnectedToLambda string   `json:"connectedToLambda"`
 }

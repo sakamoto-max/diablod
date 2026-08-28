@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -11,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +22,17 @@ import (
 	"github.com/sakamoto-max/diablod/internals/watcher"
 )
 
+var (
+	ErrAlrWatching = errors.New("already watching")
+	ErrNotWatching = errors.New("not watching")
+)
+
 type Daemon struct {
 	WatchersChan  chan []domain.EventData
 	HttpChan      chan dto.Http
 	ShutdownCtx   context.Context
 	senderWg      *sync.WaitGroup
 	WatcherTicker *time.Ticker
-	Changes       map[string]struct{}
 	WorkersChan   chan<- domain.EventData
 	WatchersData  map[string]domain.WatcherData
 }
@@ -44,7 +48,6 @@ func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.
 		senderWg:      &wg,
 		ShutdownCtx:   ctx,
 		WatcherTicker: watcherTicker,
-		Changes:       make(map[string]struct{}),
 		WatchersData:  make(map[string]domain.WatcherData),
 		WorkersChan:   workersChan,
 	}
@@ -55,7 +58,7 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 	log.Println("daemon has started")
 
-	resp, err := d.PingLambda()
+	resp, err := d.SendAliveReqToLambda()
 	if err != nil {
 		log.Fatal(fmt.Errorf("failed to ping the daemon : %w", err))
 	}
@@ -84,56 +87,58 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 			switch input.Operation {
 			case "watch":
 
-				log.Printf("received watch request from : %v", input.Path)
-
-				watching := d.checkIfAlreadyWatching(input.Path)
-				if watching {
-					log.Printf("diablod is already watching : %v", input.Path)
-					d.HttpChan <- dto.Http{Response: "already watching"}
-					continue
-				}
-				d.startNewWatcher(input.Path)
-			case "unwatch":
-
-				log.Printf("received unwatch request from : %v", input.Path)
-
-				switch d.checkIfAlreadyWatching(input.Path) {
-				case true:
-					d.stopWatcher(input.Path)
-					store.RemoveFromFilesWatching(input.Path)
-					d.HttpChan <- dto.Http{Response: "diablod has stopped watching "}
-				case false:
-					d.HttpChan <- dto.Http{Response: "not watching"}
-				}
-			case "target":
-
-				path := store.GetPath(input.Id)
-				store.AddTarget(path, input.Path)
-
-				d.HttpChan <- dto.Http{
-					Response: fmt.Sprintf("%v has been set as target for %v", input.Path, path),
-				}
-			case "id":
-				id, err := store.GetId(input.Path)
+				watcherResp, err := d.startNewWatcher(input.Path)
 				if err != nil {
 					d.HttpChan <- dto.Http{Response: err.Error()}
 					continue
 				}
 
-				d.HttpChan <- dto.Http{Response: id}
+				d.HttpChan <- dto.Http{Response: watcherResp.Response}
+			case "unwatch":
+
+				response, err := d.Unwatch(input.Path)
+				if err != nil {
+					d.HttpChan <- dto.Http{Response: err.Error()}
+					continue
+				}
+				d.HttpChan <- dto.Http{Response: response}
+
 			case "sync":
+
 				err := d.Sync(input.SuiteName, input.Path)
 				if err != nil {
 					d.HttpChan <- dto.Http{Response: err.Error()}
 					continue
 				}
+
 				d.HttpChan <- dto.Http{Response: "synced"}
+			case "status":
+
+				response := d.Status()
+
+				d.HttpChan <- dto.Http{
+					Status: *response,
+				}
+
 			}
 		}
 	}
 }
 
-func (d *Daemon) PingLambda() ([]dto.Event, error) {
+func (d *Daemon) Unwatch(path string) (string, error) {
+
+	watching := d.checkIfAlreadyWatching(path)
+	if watching {
+		d.stopWatcher(path)
+		store.RemoveFromFilesWatching(path)
+		return "diablo has stopped watching " + path, nil
+	}
+
+	return "", ErrNotWatching
+
+}
+
+func (d *Daemon) SendAliveReqToLambda() ([]dto.Event, error) {
 	client := http.Client{}
 
 	ip := getIpAddress()
@@ -144,7 +149,7 @@ func (d *Daemon) PingLambda() ([]dto.Event, error) {
 
 	jsonData, _ := json.Marshal(data)
 
-	req, err := http.NewRequest("POST", "http://localhost:3334/ping", bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest("POST", "http://localhost:3334/alive", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create a new request : %w", err)
 	}
@@ -232,21 +237,8 @@ func (d *Daemon) stop() {
 	d.WatcherTicker.Stop()
 	log.Println("all watchers have stopped")
 	close(d.WatchersChan)
-}
-
-func (d *Daemon) checkIfAlreadyWatching(dir string) bool {
-	if slices.Contains(store.FilesWatching, dir) {
-		return true
-	}
-
-	return false
-}
-
-func (d *Daemon) stopWatcher(dir string) {
-	data := d.WatchersData[dir]
-	data.Cancel()
-	data.Wg.Wait()
-	delete(d.WatchersData, dir)
+	d.sendDataToWorkers()
+	log.Println("data sent to workers")
 }
 
 func (d *Daemon) stopAllWatchers() {
@@ -256,25 +248,62 @@ func (d *Daemon) stopAllWatchers() {
 	}
 }
 
-func (d *Daemon) startNewWatcher(dir string) {
-	responseChan := make(chan string, 1)
+func (d *Daemon) sendDataToWorkers() {
+
+	for {
+		events, ok := <-d.WatchersChan
+		if !ok {
+			return
+		}
+		for _, event := range events {
+			d.WorkersChan <- event
+		}
+
+	}
+}
+
+func (d *Daemon) checkIfAlreadyWatching(path string) bool {
+	_, ok := store.PathWithIds[path]
+	if !ok {
+		return false
+	}
+
+	return true
+}
+
+func (d *Daemon) stopWatcher(dir string) {
+	data := d.WatchersData[dir]
+	data.Cancel()
+	data.Wg.Wait()
+	delete(d.WatchersData, dir)
+}
+
+func (d *Daemon) startNewWatcher(path string) (domain.WatcherResp, error) {
+
+	watching := d.checkIfAlreadyWatching(path)
+	if watching {
+		return domain.WatcherResp{}, ErrAlrWatching
+	}
+
+	responseChan := make(chan domain.WatcherResp, 1)
 
 	var wg sync.WaitGroup
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	d.WatchersData[dir] = domain.WatcherData{
+	id := store.AddNewFileToWatching(path)
+
+	d.WatchersData[id] = domain.WatcherData{
 		Cancel: cancel,
 		Wg:     &wg,
 	}
 
-	id := store.AddToFilesWatching(dir)
-
-	allPaths, pathsOfTypeFile := WalkDir(dir)
+	allPaths, pathsOfTypeFile := WalkDir(path)
 
 	rootName := allPaths[0].Name
 
 	watcherConfig := watcher.WatcherConfig{
+		Id:         id,
 		CreateChan: responseChan,
 		AllFiles:   allPaths,
 		EventChan:  d.WatchersChan,
@@ -293,34 +322,51 @@ func (d *Daemon) startNewWatcher(dir string) {
 
 	watcherResp := <-responseChan
 
-	d.HttpChan <- dto.Http{Response: watcherResp, Id: id}
-
 	close(responseChan)
+
+	if watcherResp.Err != nil {
+		return domain.WatcherResp{}, watcherResp.Err
+	}
+
+	return watcherResp, nil
 }
 
 func (d *Daemon) restartWatchers() {
-	if len(store.FilesWatching) > 0 {
-		for _, path := range store.FilesWatching {
+	if len(store.PathWithIds) > 0 {
+		for path, id := range store.PathWithIds {
+
 			ctx, cancel := context.WithCancel(context.Background())
 			var wg sync.WaitGroup
 
-			allPaths, _ := WalkDir(path)
-
-			d.WatchersData[path] = domain.WatcherData{
+			d.WatchersData[id] = domain.WatcherData{
 				Cancel: cancel,
 				Wg:     &wg,
 			}
 
-			wg.Add(1)
+			allPaths, _ := WalkDir(path)
+
+			responseChan := make(chan domain.WatcherResp, 1)
 
 			watcherConfig := watcher.WatcherConfig{
-				CreateChan: nil,
+				Id:         id,
+				CreateChan: responseChan,
 				AllFiles:   allPaths,
 				EventChan:  d.WatchersChan,
 				Ticker:     d.WatcherTicker,
 			}
 
+			wg.Add(1)
 			go watcher.New(ctx, watcherConfig).Start(&wg)
+
+			watcherResp := <-responseChan
+			close(responseChan)
+
+			if watcherResp.Err != nil {
+				log.Println(watcherResp.Err.Error())
+				continue
+			}
+
+			log.Println(watcherResp.Response)
 		}
 	}
 }
@@ -499,4 +545,30 @@ func getIpAddress() string {
 	localAddr := conn.LocalAddr().(*net.UDPAddr)
 
 	return localAddr.IP.String()
+}
+
+func (d *Daemon) Status() *dto.StatusResp {
+
+	connectedToLambda := "yes"
+
+	httpClient := http.Client{}
+	req, err := http.NewRequest("GET", "http://localhost:3334/status", nil)
+	if err != nil {
+		log.Println("failed to create new request to find the whether connected to lambda or not : %w", err)
+		connectedToLambda = "no"
+	}
+
+	_, err = httpClient.Do(req)
+	if err != nil {
+		log.Println("failed to send request to lambda : %w", err)
+		connectedToLambda = "no"
+	}
+
+	response := dto.StatusResp{
+		DeamonStatus:      "running",
+		FilesWatching:     store.GetFilesWatching(),
+		ConnectedToLambda: connectedToLambda,
+	}
+
+	return &response
 }

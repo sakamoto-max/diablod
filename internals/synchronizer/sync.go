@@ -23,7 +23,7 @@ type Synchronizer struct {
 	NewSuiteEvent []domain.EventData
 }
 
-func NewSynchronizer(ctx context.Context, workersChan <-chan domain.EventData, ticker *time.Ticker) *Synchronizer {
+func New(ctx context.Context, workersChan <-chan domain.EventData, ticker *time.Ticker) *Synchronizer {
 
 	httpClient := http.Client{}
 
@@ -47,6 +47,7 @@ func (s *Synchronizer) Start(wg *sync.WaitGroup) {
 		case <-s.Ctx.Done():
 			err := s.sendReq()
 			if err != nil {
+				// handle error
 				log.Println(err)
 			}
 			return
@@ -61,11 +62,10 @@ func (s *Synchronizer) Start(wg *sync.WaitGroup) {
 
 		case <-s.Ticker.C:
 
-			fmt.Println("ticker signal received")
 			err := s.sendReq()
 			if err != nil {
-				fmt.Println("error occured")
-				fmt.Println(err)
+				// todo
+				log.Println(err)
 				continue
 			}
 

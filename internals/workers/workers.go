@@ -1,7 +1,6 @@
 package workers
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -11,21 +10,19 @@ import (
 	"github.com/sakamoto-max/diablod/internals/domain"
 )
 
-
 type Worker struct {
-	Ctx        context.Context
+	// Ctx        context.Context
 	id         int
 	daemonChan <-chan domain.EventData
 	syncChan   chan domain.EventData
 }
 
-func MakeWorkers(ctx context.Context, numberOfWorkers int, daemonChan chan domain.EventData, syncChan chan domain.EventData) []*Worker {
+func MakeWorkers(numberOfWorkers int, daemonChan chan domain.EventData, syncChan chan domain.EventData) []*Worker {
 
 	var workers []*Worker
 
 	for i := 0; i < numberOfWorkers; i++ {
 		worker := Worker{
-			Ctx:        ctx,
 			id:         i,
 			daemonChan: daemonChan,
 			syncChan:   syncChan,
@@ -41,46 +38,40 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	for {
-		select {
-		case <-w.Ctx.Done():
+		event, ok := <-w.daemonChan
+		if !ok {
 			return
-		case event := <-w.daemonChan:
-
-			fmt.Println("event received from daemon")
-
-			switch event.Name {
-			case domain.NewSuite:
-				event = GetData(event)
-				w.syncChan <- event
-
-			case domain.Created:
-				fileType, err := GetFileType(event.Path)
-				if err != nil {
-					// todo
-				}
-				event.FileType = fileType
-				event.Path = cleanPath(event.Path, event.RootName)
-				w.syncChan <- event
-			case domain.Deleted:
-				event.Path = cleanPath(event.Path, event.RootName)
-				w.syncChan <- event
-			case domain.Renamed:
-				event.Path = cleanPath(event.Path, event.RootName)
-				event.RenamedTo = cleanPath(event.RenamedTo, event.RootName)
-				w.syncChan <- event
-			case domain.Written:
-				data, err := w.GetData(event.Path)
-				if err != nil {
-					// todo
-				}
-				event.Data = data
-				event.Path = cleanPath(event.Path, event.RootName)
-				w.syncChan <- event
-				fmt.Println("data sent to synchronizer")
-			}
 		}
-	}
 
+		fmt.Println("event received from daemon")
+
+		switch event.Name {
+		case domain.NewSuite:
+			event = GetData(event)
+		case domain.Created:
+			fileType, err := GetFileType(event.Path)
+			if err != nil {
+				// todo
+			}
+			event.FileType = fileType
+			event.Path = cleanPath(event.Path, event.RootName)
+		case domain.Deleted:
+			event.Path = cleanPath(event.Path, event.RootName)
+		case domain.Renamed:
+			event.Path = cleanPath(event.Path, event.RootName)
+			event.RenamedTo = cleanPath(event.RenamedTo, event.RootName)
+		case domain.Written:
+			data, err := w.GetData(event.Path)
+			if err != nil {
+				// todo
+			}
+			event.Data = data
+			event.Path = cleanPath(event.Path, event.RootName)
+			fmt.Println("data sent to synchronizer")
+		}
+
+		w.syncChan <- event
+	}
 }
 
 func (w *Worker) GetData(path string) ([]byte, error) {

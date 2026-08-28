@@ -9,12 +9,10 @@ import (
 	"github.com/google/uuid"
 )
 
-var FilesWatching []string
-var SyncFilesTarget map[string]string
 var PathWithIds map[string]string
-var Targets map[string]string
-var IdPaths map[string]string
 var ParentPaths map[string]string
+
+// need one with wathcer's id and
 
 var (
 	ErrNotFound = fmt.Errorf("not found")
@@ -22,11 +20,7 @@ var (
 
 func init() {
 
-	FilesWatching = []string{}
 	PathWithIds = make(map[string]string)
-	Targets = make(map[string]string)
-	SyncFilesTarget = make(map[string]string)
-	IdPaths = make(map[string]string)
 	ParentPaths = make(map[string]string)
 
 	pathsInBytes, err := os.ReadFile("../../files_watching.txt")
@@ -37,7 +31,6 @@ func init() {
 	p := strings.Split(string(pathsInBytes), "]]")
 
 	if p[0] == "" {
-		FilesWatching = []string{}
 		return
 	}
 
@@ -53,76 +46,46 @@ func init() {
 		parentPath, suiteName := getParentPathAndSuiteName(path)
 		ParentPaths[suiteName] = parentPath
 
-		fmt.Println(path)
-		fmt.Println(id)
-
-		PathWithIds[id] = path
-		IdPaths[path] = id
-		FilesWatching = append(FilesWatching, path)
+		PathWithIds[path] = id
 	}
 
 }
 
-func AddToFilesWatching(path string) string {
-	FilesWatching = append(FilesWatching, path)
+func AddNewFileToWatching(path string) string {
 	id := uuid.NewString()
-	PathWithIds[id] = path
-	IdPaths[path] = id
+	PathWithIds[path] = id
+
 	return id
 }
 
 func RemoveFromFilesWatching(path string) {
-	var newPaths []string
-	for _, v := range FilesWatching {
-		if v == path {
-			continue
+	delete(PathWithIds, path)
+}
+
+func GetPath(Id string) string {
+
+	for path, id := range PathWithIds {
+		if id == Id {
+			return path
 		}
-		newPaths = append(newPaths, v)
 	}
 
-	newPathsWithIds := make(map[string]string)
-	for k, v := range PathWithIds {
-		if v == path {
-			continue
-		}
+	return ""
+}
 
-		newPathsWithIds[k] = v
+func GetId(path string) string {
+	return PathWithIds[path]
+}
+
+func GetFilesWatching() []string {
+
+	var paths []string
+
+	for path := range PathWithIds {
+		paths = append(paths, path)
 	}
 
-	newIdPaths := make(map[string]string)
-
-	for k, v := range IdPaths {
-		if v == path {
-			continue
-		}
-		newIdPaths[k] = v
-	}
-
-	FilesWatching = newPaths
-	PathWithIds = newPathsWithIds
-	IdPaths = newIdPaths
-}
-
-func GetPath(id string) string {
-	return PathWithIds[id]
-}
-
-func AddTarget(path string, target string) {
-	Targets[path] = target
-}
-
-func GetTarget(path string) string {
-	return Targets[path]
-}
-
-func GetId(path string) (string, error) {
-	id, ok := IdPaths[path]
-	if !ok {
-		return "", ErrNotFound
-	}
-
-	return id, nil
-
+	return paths
 }
 
 func getParentPathAndSuiteName(path string) (string, string) {

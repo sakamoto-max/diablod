@@ -52,6 +52,11 @@ type EventData struct {
 	RenamedTo string
 	Target    string
 	FileType  string
-	Err       error
+
 	FilesData []FilesMd
+}
+
+type WatcherResp struct {
+	Response string
+	Err      error
 }

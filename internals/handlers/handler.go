@@ -18,13 +18,16 @@ func New(DeamonChan chan dto.Http) *Handler {
 }
 
 func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]string{
-		"response": "running",
+
+	h.DaemonChan <- dto.Http{
+		Operation: "status",
 	}
+
+	daemonResp := <-h.DaemonChan
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(resp)
+	json.NewEncoder(w).Encode(daemonResp.Status)
 }
 
 func (h *Handler) Watch(w http.ResponseWriter, r *http.Request) {

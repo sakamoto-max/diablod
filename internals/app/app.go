@@ -28,7 +28,6 @@ type app struct {
 	workers                  []*workers.Worker
 	synchronizer             *synchronizer.Synchronizer
 	ChanforDaemonAndHandlers chan dto.Http
-	DaemonCtx                context.Context
 	DaemonWg                 *sync.WaitGroup
 	workersWg                *sync.WaitGroup
 	syncWg                   *sync.WaitGroup
@@ -39,12 +38,11 @@ type app struct {
 	workersAndSyncChan       chan domain.EventData
 }
 
-
 func NewApp(config *config.Config) *app {
 
 	daemonAndHandlersChan := make(chan dto.Http, 1)
-	daemonAndWorkersChan := make(chan domain.EventData, 100)
-	workersAndSyncChan := make(chan domain.EventData, 100)
+	daemonAndWorkersChan := make(chan domain.EventData, config.WorkersConfig.NumberOfWorkers*2)
+	workersAndSyncChan := make(chan domain.EventData, config.WorkersConfig.NumberOfWorkers*2)
 
 	// make http server
 	handler := handler.New(daemonAndHandlersChan)
@@ -55,17 +53,16 @@ func NewApp(config *config.Config) *app {
 		Handler: router,
 	}
 
-	// make workers
-	workersCtx, workerCancel := context.WithCancel(context.Background())
+	daemonCtx, daemonCancel := context.WithCancel(context.Background())
+	syncCtx, syncCancel := context.WithCancel(context.Background())
 
-	workers := workers.MakeWorkers(workersCtx, 5, daemonAndWorkersChan, workersAndSyncChan)
+	// make workers
+	workers := workers.MakeWorkers(5, daemonAndWorkersChan, workersAndSyncChan)
 
 	watcherTicker := time.NewTicker(time.Minute * 10)
 	syncTicker := time.NewTicker(time.Minute * 5)
 
-
 	// make daemon
-	daemonCtx, cancel := context.WithCancel(context.Background())
 	daemon := daemon.New(
 		daemonCtx,
 		daemonAndHandlersChan,
@@ -74,9 +71,7 @@ func NewApp(config *config.Config) *app {
 	)
 
 	// make synchronizer
-	syncCtx, syncCancel := context.WithCancel(context.Background())
-	// syncTicker := time.NewTicker(time.Second * 10)
-	synchronizer := synchronizer.NewSynchronizer(syncCtx, workersAndSyncChan, syncTicker)
+	synchronizer := synchronizer.New(syncCtx, workersAndSyncChan, syncTicker)
 
 	// make waitgroups
 	var workersWg sync.WaitGroup
@@ -88,27 +83,24 @@ func NewApp(config *config.Config) *app {
 		ChanforDaemonAndHandlers: daemonAndHandlersChan,
 		Daemon:                   daemon,
 		DaemonWg:                 &daemonWg,
-		DaemonCtx:                daemonCtx,
-		DaemonCtxCancel:          cancel,
-		workersWg:                &workersWg,
-		syncWg:                   &syncWg,
+		DaemonCtxCancel:          daemonCancel,
 		syncCancel:               syncCancel,
-		workerCancel:             workerCancel,
-		workers:                  workers,
-		synchronizer:             synchronizer,
-		daemonAndWorkersChan:     daemonAndWorkersChan,
-		workersAndSyncChan:       workersAndSyncChan,
+		// workerCancel:             workerCancel,
+		syncWg:               &syncWg,
+		workersWg:            &workersWg,
+		workers:              workers,
+		synchronizer:         synchronizer,
+		daemonAndWorkersChan: daemonAndWorkersChan,
+		workersAndSyncChan:   workersAndSyncChan,
 	}
 }
 
 func (a *app) Run() {
 
-	go a.startHttpServer()
-	go a.startWorkers()
 	go a.startSynchronizer()
+	go a.startWorkers()
 	go a.startDaemon()
-
-	log.Println("http server has started at port " + a.HttpServer.Addr)
+	go a.startHttpServer()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt)
@@ -120,6 +112,8 @@ func (a *app) Run() {
 }
 
 func (a *app) startHttpServer() {
+
+	log.Println("http server has started at port " + a.HttpServer.Addr)
 
 	if err := a.HttpServer.ListenAndServe(); err != nil {
 		if errors.Is(err, http.ErrServerClosed) {
@@ -159,15 +153,18 @@ func (a *app) shutdown() {
 
 	log.Println("http sever has shutdown")
 
+	// stop daemon
 	a.DaemonCtxCancel()
-
-	a.syncCancel()
-	a.workerCancel()
-
 	a.DaemonWg.Wait()
 	log.Println("daemon has stopped")
+
+	// stop workers
+	close(a.daemonAndWorkersChan)
 	a.workersWg.Wait()
 	log.Println("workers have stopped")
+
+	// stop synchronizer
+	a.syncCancel()
 	a.syncWg.Wait()
 	log.Println("synchronizer has stopped")
 
@@ -175,18 +172,17 @@ func (a *app) shutdown() {
 	log.Println("wrote to files_watching.txt")
 
 	close(a.ChanforDaemonAndHandlers)
-	close(a.daemonAndWorkersChan)
 	close(a.workersAndSyncChan)
 
-	log.Println("daemon has stopped")
+	log.Println("diablo has stopped")
 }
 
 func writeToFilesWatching(paths map[string]string) {
 
 	var path string
 
-	for id, v := range paths {
-		path = v + "--" + id + "]]"
+	for path, id := range paths {
+		path = path + "--" + id + "]]"
 	}
 
 	err := os.WriteFile("../../files_watching.txt", []byte(path), 0644)

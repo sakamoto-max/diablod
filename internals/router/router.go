@@ -11,8 +11,6 @@ func New(handler *handler.Handler) *chi.Mux {
 	r.Get("/status", handler.Status)
 	r.Post("/watch", handler.Watch)
 	r.Post("/unwatch", handler.Unwatch)
-	r.Post("/target", handler.Target)
-	r.Post("/id", handler.Id)
 	r.Post("/sync", handler.Sync)
 
 	return r

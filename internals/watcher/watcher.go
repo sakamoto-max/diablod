@@ -3,18 +3,17 @@ package watcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/google/uuid"
 	"github.com/sakamoto-max/diablod/internals/domain"
 )
 
 type WatcherConfig struct {
-	CreateChan chan string
+	Id         string
+	CreateChan chan domain.WatcherResp
 	AllFiles   []domain.FilesMd
 	EventChan  chan []domain.EventData
 	Ticker     *time.Ticker
@@ -45,14 +44,14 @@ type eventMaps struct {
 }
 
 type daemonChans struct {
-	createChan chan string
+	createChan chan domain.WatcherResp
 	eventChan  chan []domain.EventData
 }
 
 func New(ctx context.Context, config WatcherConfig) *Watcher {
 
 	watcherMd := watcherMd{
-		id:       uuid.New().String(),
+		id:       config.Id,
 		rootName: config.AllFiles[0].Name,
 		ctx:      ctx,
 	}
@@ -92,19 +91,22 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 
 	fsWatcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		var errorData []domain.EventData
-
-		errorData = append(errorData, domain.EventData{
-			Err: fmt.Errorf("failed to create fs watcher : %w", err),
-		})
-
-		w.daemonChans.eventChan <- errorData
-		
+		w.daemonChans.createChan <- domain.WatcherResp{
+			Err: err,
+		}
 		return
 	}
 
+	defer fsWatcher.Close()
+
 	for _, eachPath := range w.filesMd {
-		fsWatcher.Add(eachPath.Path)
+		err := fsWatcher.Add(eachPath.Path)
+		if err != nil {
+			w.daemonChans.createChan <- domain.WatcherResp{
+				Err: err,
+			}
+			return
+		}
 	}
 
 	fmt.Println("watcher has started")
@@ -113,6 +115,7 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 	w.senderWg.Add(1)
 	go w.startSender(w.senderWg)
 	w.sendStartedWatchingResponse()
+	go w.WatchErrChan(w.Md.ctx, wg)
 
 	for {
 		select {
@@ -135,24 +138,29 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 	}
 }
 
+func (w *Watcher) WatchErrChan(ctx context.Context, wg *sync.WaitGroup) {
+	defer wg.Done()
+	for {
+		select {
+		case <-w.ticker.C:
+			return
+		case err := <-w.fsWatcher.Errors:
+			if err != nil {
+				// todo
+			}
+		}
+	}
+}
+
 func (w *Watcher) startSender(wg *sync.WaitGroup) {
 	defer wg.Done()
 	for {
 		select {
 		case <-w.ticker.C:
-
-			parsedEvents := parseEvents(w.eventMaps)
-
-			if len(parsedEvents) > 0 {
-
-				w.daemonChans.eventChan <- parsedEvents
-
-				w.eventMaps.createEvents = make(map[string]domain.EventData)
-				w.eventMaps.writeEvents = make(map[string]domain.EventData)
-				w.eventMaps.deleteEvents = make(map[string]domain.EventData)
-				w.eventMaps.renameEvents = make(map[string]domain.EventData)
-			}
+			w.parseEventsAndSendToDaemon()
+			w.makeNewEventMaps()
 		case <-w.Md.ctx.Done():
+			w.parseEventsAndSendToDaemon()
 			return
 		}
 	}
@@ -160,42 +168,11 @@ func (w *Watcher) startSender(wg *sync.WaitGroup) {
 
 func (w *Watcher) sendStartedWatchingResponse() {
 
-	if w.daemonChans.createChan == nil {
-		log.Printf("diablo has started watching %v", w.Md.rootName)
-		return
+	w.daemonChans.createChan <- domain.WatcherResp{
+		Response: fmt.Sprintf("diablo has started watching %v", w.Md.rootName),
+		Err:      nil,
 	}
 
-	w.daemonChans.createChan <- fmt.Sprintf("diablo has started watching %v", w.Md.rootName)
-}
-
-func parseEvents(eventMaps eventMaps) []domain.EventData {
-
-	for path := range eventMaps.deleteEvents {
-
-		delete(eventMaps.writeEvents, path)
-		_, ok := eventMaps.createEvents[path]
-		if ok {
-			delete(eventMaps.createEvents, path)
-			delete(eventMaps.deleteEvents, path)
-		}
-	}
-
-	var AllEvents []domain.EventData
-
-	for _, event := range eventMaps.createEvents {
-		AllEvents = append(AllEvents, event)
-	}
-	for _, event := range eventMaps.writeEvents {
-		AllEvents = append(AllEvents, event)
-	}
-	for _, event := range eventMaps.deleteEvents {
-		AllEvents = append(AllEvents, event)
-	}
-	for _, event := range eventMaps.renameEvents {
-		AllEvents = append(AllEvents, event)
-	}
-
-	return AllEvents
 }
 
 func (w *Watcher) handleCreate(path string) {
@@ -203,7 +180,6 @@ func (w *Watcher) handleCreate(path string) {
 	if len(w.eventMaps.tempRenameEvents) > 0 {
 		var oldPath string
 
-		// change this
 		for path := range w.eventMaps.tempRenameEvents {
 			oldPath = path
 		}
@@ -237,7 +213,15 @@ func (w *Watcher) handleCreate(path string) {
 		RootName: w.Md.rootName,
 	}
 
-	w.fsWatcher.Add(path)
+	err := w.fsWatcher.Add(path)
+	if err != nil {
+		// todo
+	}
+}
+
+func getFileName(path string) string {
+	splitedPaths := strings.Split(path, `\`)
+	return splitedPaths[len(splitedPaths)-1]
 }
 
 func (w *Watcher) handleWrite(path string) {
@@ -267,7 +251,46 @@ func (w *Watcher) handleRename(path string) {
 	w.eventMaps.tempRenameEvents[path] = struct{}{}
 }
 
-func getFileName(path string) string {
-	splitedPaths := strings.Split(path, `\`)
-	return splitedPaths[len(splitedPaths)-1]
+func (w *Watcher) parseEventsAndSendToDaemon() {
+	parsedEvents := parseEvents(w.eventMaps)
+	if len(parsedEvents) > 0 {
+		w.daemonChans.eventChan <- parsedEvents
+	}
+}
+
+func (w *Watcher) makeNewEventMaps() {
+	w.eventMaps.createEvents = make(map[string]domain.EventData)
+	w.eventMaps.writeEvents = make(map[string]domain.EventData)
+	w.eventMaps.deleteEvents = make(map[string]domain.EventData)
+	w.eventMaps.renameEvents = make(map[string]domain.EventData)
+}
+
+func parseEvents(eventMaps eventMaps) []domain.EventData {
+
+	for path := range eventMaps.deleteEvents {
+
+		delete(eventMaps.writeEvents, path)
+		_, ok := eventMaps.createEvents[path]
+		if ok {
+			delete(eventMaps.createEvents, path)
+			delete(eventMaps.deleteEvents, path)
+		}
+	}
+
+	var AllEvents []domain.EventData
+
+	for _, event := range eventMaps.createEvents {
+		AllEvents = append(AllEvents, event)
+	}
+	for _, event := range eventMaps.writeEvents {
+		AllEvents = append(AllEvents, event)
+	}
+	for _, event := range eventMaps.deleteEvents {
+		AllEvents = append(AllEvents, event)
+	}
+	for _, event := range eventMaps.renameEvents {
+		AllEvents = append(AllEvents, event)
+	}
+
+	return AllEvents
 }
