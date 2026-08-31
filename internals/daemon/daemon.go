@@ -58,19 +58,7 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 	log.Println("daemon has started")
 
-	resp, err := d.SendAliveReqToLambda()
-	if err != nil {
-		log.Fatal(fmt.Errorf("failed to ping the daemon : %w", err))
-	}
-
-	log.Println("pinged the lambda")
-
-	err = d.UpdateTheSuites(resp)
-	if err != nil {
-		log.Fatal(fmt.Errorf("failed to update the suites : %w", err))
-	}
-
-	log.Println("file updation completed")
+	go d.GetUpdatesFromLambdaAndSynchronize()
 
 	d.senderWg.Add(1)
 	go d.WatchWatchers(d.senderWg)
@@ -122,6 +110,20 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 
 			}
 		}
+	}
+}
+
+func (d *Daemon) GetUpdatesFromLambdaAndSynchronize() {
+	resp, err := d.SendAliveReqToLambda()
+	if err != nil {
+		log.Printf("failed to ping the lambda : %v", err)
+		return
+	}
+
+	err = d.UpdateTheSuites(resp)
+	if err != nil {
+		// todo : needs to retry
+		log.Println(fmt.Errorf("failed to update the suites : %w", err))
 	}
 }
 
@@ -298,14 +300,14 @@ func (d *Daemon) startNewWatcher(path string) (domain.WatcherResp, error) {
 		Wg:     &wg,
 	}
 
-	allPaths, pathsOfTypeFile := WalkDir(path)
+	allFilePaths, pathsOfTypeFile, pathsOfTypeDir := WalkDir(path)
 
-	rootName := allPaths[0].Name
+	rootName := allFilePaths[0].Name
 
 	watcherConfig := watcher.WatcherConfig{
 		Id:         id,
 		CreateChan: responseChan,
-		AllFiles:   allPaths,
+		AllFiles:   allFilePaths,
 		EventChan:  d.WatchersChan,
 		Ticker:     d.WatcherTicker,
 	}
@@ -314,10 +316,22 @@ func (d *Daemon) startNewWatcher(path string) (domain.WatcherResp, error) {
 
 	go watcher.New(ctx, watcherConfig).Start(&wg)
 
-	d.WorkersChan <- domain.EventData{
-		RootName:  rootName,
-		Name:      domain.NewSuite,
-		FilesData: pathsOfTypeFile,
+	for _, eachPath := range pathsOfTypeFile {
+		d.WorkersChan <- domain.EventData{
+			RootName: rootName,
+			Name:     domain.NewSuite,
+			Path:     eachPath.Path,
+			FileType: eachPath.Type,
+		}
+	}
+
+	for _, eachPath := range pathsOfTypeDir {
+		d.WorkersChan <- domain.EventData{
+			RootName: rootName,
+			Name:     domain.NewSuite,
+			Path:     eachPath.Path,
+			FileType: eachPath.Type,
+		}
 	}
 
 	watcherResp := <-responseChan
@@ -343,7 +357,7 @@ func (d *Daemon) restartWatchers() {
 				Wg:     &wg,
 			}
 
-			allPaths, _ := WalkDir(path)
+			allPaths, _, _ := WalkDir(path)
 
 			responseChan := make(chan domain.WatcherResp, 1)
 
@@ -385,8 +399,9 @@ func (d *Daemon) Sync(suiteName string, path string) error {
 }
 
 // returns all the paths in the directory and the paths which are of type file
-func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd) {
+func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd, []domain.FilesMd) {
 
+	var onlyDirTypes []domain.FilesMd
 	var allFiles []domain.FilesMd
 	var onlyFileTypes []domain.FilesMd
 
@@ -401,6 +416,11 @@ func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd) {
 
 		if d.IsDir() {
 			allFiles = append(allFiles, domain.FilesMd{
+				Name: d.Name(),
+				Path: path,
+				Type: "dir",
+			})
+			onlyDirTypes = append(onlyDirTypes, domain.FilesMd{
 				Name: d.Name(),
 				Path: path,
 				Type: "dir",
@@ -426,7 +446,7 @@ func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd) {
 		log.Panicf("error walking the directory : %v", err)
 	}
 
-	return allFiles, onlyFileTypes
+	return allFiles, onlyFileTypes, onlyDirTypes
 }
 
 func GetSuiteData(suiteName string) (*dto.SyncResp, error) {
@@ -464,7 +484,8 @@ func GetSuiteData(suiteName string) (*dto.SyncResp, error) {
 
 func CreateSuite(data *dto.SyncResp, dirPath string) error {
 	for _, eachFile := range data.Files {
-		if eachFile.FileType == "file" {
+		switch eachFile.FileType {
+		case "file":
 			err := makeFile(dirPath, eachFile.Path)
 			if err != nil {
 				return err
@@ -473,8 +494,24 @@ func CreateSuite(data *dto.SyncResp, dirPath string) error {
 			if err != nil {
 				return err
 			}
+		case "dir":
+			err := makeDir(dirPath, eachFile.Path)
+			if err != nil {
+				return err
+			}
 		}
 	}
+	return nil
+}
+
+func makeDir(dirPath string, path string) error {
+	path = filepath.Join(dirPath, path)
+
+	err := os.Mkdir(path, os.ModePerm)
+	if err != nil {
+		return fmt.Errorf("failed to create file %v : %w", path, err)
+	}
+
 	return nil
 }
 

@@ -123,6 +123,7 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 			w.senderWg.Wait()
 			return
 		case event := <-w.fsWatcher.Events:
+			fmt.Println(event)
 			switch {
 			case event.Op.Has(fsnotify.Create):
 				w.handleCreate(event.Name)

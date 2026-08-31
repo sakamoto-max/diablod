@@ -16,44 +16,23 @@ type Suite struct {
 	Files []Event `json:"files"`
 }
 
-type SuiteReq struct {
+type NewSuiteReq struct {
 	Suites []Suite `json:"suites"`
 }
+
+// func ToNew
 
 type Event struct {
 	SuiteName string `json:"suiteName"`
 	Path      string `json:"path"`
-	Event     string `json:"event"`
 	Contents  []byte `json:"contents"`
+	Event     string `json:"event"`
 	FileType  string `json:"fileType"`
+	Sha       string `json:"sha"`
 	RenamedTo string `json:"renamedTo"`
 }
 
-type EventReq struct {
-	Events []Event `json:"events"`
-}
-
-func ToNewSuiteReq(data domain.EventData) Suite {
-	var files []Event
-
-	for _, eachFile := range data.FilesData {
-		files = append(files, Event{
-			SuiteName: data.RootName,
-			Path:      eachFile.Path,
-			Event:     eachFile.Type,
-			Contents:  eachFile.Contents,
-			FileType:  eachFile.Type,
-			RenamedTo: eachFile.Path,
-		})
-	}
-
-	return Suite{
-		Name:  data.RootName,
-		Files: files,
-	}
-}
-
-func ToEventReq(data domain.EventData) Event {
+func ToEvent(data domain.EventData) Event {
 	return Event{
 		SuiteName: data.RootName,
 		Path:      data.Path,
@@ -61,7 +40,12 @@ func ToEventReq(data domain.EventData) Event {
 		Contents:  data.Data,
 		FileType:  data.FileType,
 		RenamedTo: data.RenamedTo,
+		Sha:       data.Sha,
 	}
+}
+
+type EventReq struct {
+	Events []Event `json:"events"`
 }
 
 type SyncReq struct {
@@ -83,3 +67,4 @@ type StatusResp struct {
 	FilesWatching     []string `json:"filesWatching"`
 	ConnectedToLambda string   `json:"connectedToLambda"`
 }
+

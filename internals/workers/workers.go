@@ -1,7 +1,11 @@
 package workers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -42,36 +46,105 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 		if !ok {
 			return
 		}
-
-		fmt.Println("event received from daemon")
-
 		switch event.Name {
 		case domain.NewSuite:
-			event = GetData(event)
+
+			
+			switch event.FileType {
+			case "file":
+				contents, err := getFileContents(event.Path)
+				if err != nil {
+					// todo
+				}
+				
+				sha := calculateSha(contents)
+
+				event.Data = contents
+				event.Sha = sha
+				
+			case "dir":
+				empty, err := IsAnEmptyDir(event.Path)
+				if err != nil {
+					// todo
+				}
+				if !empty {
+					continue
+				}
+			}
 		case domain.Created:
 			fileType, err := GetFileType(event.Path)
 			if err != nil {
 				// todo
 			}
 			event.FileType = fileType
-			event.Path = cleanPath(event.Path, event.RootName)
 		case domain.Deleted:
-			event.Path = cleanPath(event.Path, event.RootName)
 		case domain.Renamed:
-			event.Path = cleanPath(event.Path, event.RootName)
 			event.RenamedTo = cleanPath(event.RenamedTo, event.RootName)
 		case domain.Written:
-			data, err := w.GetData(event.Path)
+			contents, err := getFileContents(event.Path)
 			if err != nil {
 				// todo
 			}
-			event.Data = data
-			event.Path = cleanPath(event.Path, event.RootName)
-			fmt.Println("data sent to synchronizer")
+			sha := calculateSha(contents)
+
+			event.Data = contents
+			event.Sha = sha
 		}
 
+		event.Path = CleanPath(event.Path, event.RootName)
 		w.syncChan <- event
 	}
+}
+
+func CleanPath(path string, rootName string) string {
+	paths := strings.Split(path, `\`)
+	var rootIndex int
+	for i := 0; i < len(paths); i++ {
+		if paths[i] == rootName {
+			rootIndex = i
+		}
+	}
+
+	p := strings.Join(paths[rootIndex:], `\`)
+
+	return p
+}
+
+func calculateSha(data []byte) string {
+
+	hasher := sha256.New()
+
+	checksum := hasher.Sum(data)
+
+	checksumString := hex.EncodeToString(checksum)
+
+	return checksumString
+}
+
+func IsAnEmptyDir(path string) (bool, error) {
+
+	file, err := os.Open(path)
+	if err != nil {
+		return false, fmt.Errorf("failed to open the file %v : %w", path, err)
+	}
+
+	_, err = file.Readdirnames(1)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func getFileContents(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the data : %w", err)
+	}
+
+	return data, nil
 }
 
 func (w *Worker) GetData(path string) ([]byte, error) {
@@ -106,39 +179,25 @@ func GetFileType(path string) (string, error) {
 
 }
 
-func GetData(event domain.EventData) domain.EventData {
+// func GetData(event domain.EventData) domain.EventData {
 
-	for i := range event.FilesData {
-		contents, err := os.ReadFile(event.FilesData[i].Path)
-		if err != nil {
-			fmt.Println(err)
-			return domain.EventData{}
-		}
+// 	for i := range event.FilesData {
+// 		contents, err := os.ReadFile(event.FilesData[i].Path)
+// 		if err != nil {
+// 			fmt.Println(err)
+// 			return domain.EventData{}
+// 		}
 
-		fileType, err := GetFileType(event.FilesData[i].Path)
-		if err != nil {
-			fmt.Println(err)
-			return domain.EventData{}
-		}
+// 		fileType, err := GetFileType(event.FilesData[i].Path)
+// 		if err != nil {
+// 			fmt.Println(err)
+// 			return domain.EventData{}
+// 		}
 
-		event.FilesData[i].Type = fileType
-		event.FilesData[i].Contents = contents
-		event.FilesData[i].Path = CleanPath(event.FilesData[i].Path, event.RootName)
-	}
+// 		event.FilesData[i].Type = fileType
+// 		event.FilesData[i].Contents = contents
+// 		event.FilesData[i].Path = CleanPath(event.FilesData[i].Path, event.RootName)
+// 	}
 
-	return event
-}
-
-func CleanPath(path string, rootName string) string {
-	paths := strings.Split(path, `\`)
-	var rootIndex int
-	for i := 0; i < len(paths); i++ {
-		if paths[i] == rootName {
-			rootIndex = i
-		}
-	}
-
-	p := strings.Join(paths[rootIndex:], `\`)
-
-	return p
-}
+// 	return event
+// }

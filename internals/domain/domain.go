@@ -45,18 +45,27 @@ var NewSuite Event = "new_suite"
 // Event data
 
 type EventData struct {
-	Path      string
 	RootName  string
+	Path      string
 	Data      []byte
 	Name      Event
 	RenamedTo string
-	Target    string
+	// Target    string
 	FileType  string
-
-	FilesData []FilesMd
+	Sha       string
 }
 
 type WatcherResp struct {
 	Response string
 	Err      error
 }
+
+
+// type newSuiteDto struct {
+// 	suiteName string
+// 	FilesData []EventData
+// }
+
+// type newSuiteReq struct {
+// 	suite []newSuiteDto
+// }

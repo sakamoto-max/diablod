@@ -168,6 +168,12 @@ func (a *app) shutdown() {
 	a.syncWg.Wait()
 	log.Println("synchronizer has stopped")
 
+	// fmt.Println(store.PathWithIds)
+	for path, id := range store.PathWithIds {
+		fmt.Println(path)
+		fmt.Println(id)
+	}
+
 	writeToFilesWatching(store.PathWithIds)
 	log.Println("wrote to files_watching.txt")
 
@@ -179,11 +185,13 @@ func (a *app) shutdown() {
 
 func writeToFilesWatching(paths map[string]string) {
 
-	var path string
+	path := ""
 
-	for path, id := range paths {
-		path = path + "--" + id + "]]"
+	for eachPath, id := range paths {
+		path = path + eachPath + "--" + id + "]]"
+		fmt.Println(path)
 	}
+
 
 	err := os.WriteFile("../../files_watching.txt", []byte(path), 0644)
 	if err != nil {
