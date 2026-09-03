@@ -12,10 +12,10 @@ import (
 	"sync"
 
 	"github.com/sakamoto-max/diablod/internals/domain"
+	"github.com/sakamoto-max/diablod/internals/store"
 )
 
 type Worker struct {
-	// Ctx        context.Context
 	id         int
 	daemonChan <-chan domain.EventData
 	syncChan   chan domain.EventData
@@ -49,19 +49,19 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 		switch event.Name {
 		case domain.NewSuite:
 
-			
 			switch event.FileType {
 			case "file":
 				contents, err := getFileContents(event.Path)
 				if err != nil {
 					// todo
 				}
-				
+
 				sha := calculateSha(contents)
+				store.AddNewSha(event.Path, sha)
 
 				event.Data = contents
 				event.Sha = sha
-				
+
 			case "dir":
 				empty, err := IsAnEmptyDir(event.Path)
 				if err != nil {
@@ -81,14 +81,21 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 		case domain.Renamed:
 			event.RenamedTo = cleanPath(event.RenamedTo, event.RootName)
 		case domain.Written:
+
+			oldSha := store.GetSha(event.Path)
+
 			contents, err := getFileContents(event.Path)
 			if err != nil {
 				// todo
 			}
-			sha := calculateSha(contents)
+			newSha := calculateSha(contents)
+			if oldSha == newSha {
+				continue
+			}
+			store.UpdateSha(event.Path, newSha)
 
 			event.Data = contents
-			event.Sha = sha
+			event.Sha = newSha
 		}
 
 		event.Path = CleanPath(event.Path, event.RootName)
@@ -147,14 +154,14 @@ func getFileContents(path string) ([]byte, error) {
 	return data, nil
 }
 
-func (w *Worker) GetData(path string) ([]byte, error) {
-	dataInBytes, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get the data : %w", err)
-	}
+// func (w *Worker) GetData(path string) ([]byte, error) {
+// 	dataInBytes, err := os.ReadFile(path)
+// 	if err != nil {
+// 		return nil, fmt.Errorf("failed to get the data : %w", err)
+// 	}
 
-	return dataInBytes, nil
-}
+// 	return dataInBytes, nil
+// }
 
 func cleanPath(path string, rootName string) string {
 

@@ -18,15 +18,16 @@ import (
 	handler "github.com/sakamoto-max/diablod/internals/handlers"
 	"github.com/sakamoto-max/diablod/internals/router"
 	"github.com/sakamoto-max/diablod/internals/store"
-	"github.com/sakamoto-max/diablod/internals/synchronizer"
+	"github.com/sakamoto-max/diablod/internals/syncengine"
 	"github.com/sakamoto-max/diablod/internals/workers"
 )
 
 type app struct {
-	HttpServer               *http.Server
-	Daemon                   *daemon.Daemon
-	workers                  []*workers.Worker
-	synchronizer             *synchronizer.Synchronizer
+	HttpServer *http.Server
+	Daemon     *daemon.Daemon
+	workers    []*workers.Worker
+	// synchronizer             *synchronizer.Synchronizer\
+	syncEngine               *syncengine.SyncEngine
 	ChanforDaemonAndHandlers chan dto.Http
 	DaemonWg                 *sync.WaitGroup
 	workersWg                *sync.WaitGroup
@@ -39,6 +40,11 @@ type app struct {
 }
 
 func NewApp(config *config.Config) *app {
+
+	createLogsFile()
+	createFilesWatching()
+
+	store.Init()
 
 	daemonAndHandlersChan := make(chan dto.Http, 1)
 	daemonAndWorkersChan := make(chan domain.EventData, config.WorkersConfig.NumberOfWorkers*2)
@@ -54,7 +60,6 @@ func NewApp(config *config.Config) *app {
 	}
 
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
-	syncCtx, syncCancel := context.WithCancel(context.Background())
 
 	// make workers
 	workers := workers.MakeWorkers(5, daemonAndWorkersChan, workersAndSyncChan)
@@ -63,15 +68,20 @@ func NewApp(config *config.Config) *app {
 	syncTicker := time.NewTicker(time.Minute * 5)
 
 	// make daemon
+	numberOfWorkersForSuitesManager := 5
 	daemon := daemon.New(
 		daemonCtx,
 		daemonAndHandlersChan,
 		daemonAndWorkersChan,
 		watcherTicker,
+		numberOfWorkersForSuitesManager,
 	)
 
 	// make synchronizer
-	synchronizer := synchronizer.New(syncCtx, workersAndSyncChan, syncTicker)
+	// synchronizer := synchronizer.New(syncCtx, workersAndSyncChan, syncTicker)\
+
+	syncCtx, syncCancel := context.WithCancel(context.Background())
+	syncEngine := syncengine.New(syncCtx, workersAndSyncChan, syncTicker, config.LambdaConfig.Host, config.LambdaConfig.Port)
 
 	// make waitgroups
 	var workersWg sync.WaitGroup
@@ -85,19 +95,18 @@ func NewApp(config *config.Config) *app {
 		DaemonWg:                 &daemonWg,
 		DaemonCtxCancel:          daemonCancel,
 		syncCancel:               syncCancel,
-		// workerCancel:             workerCancel,
-		syncWg:               &syncWg,
-		workersWg:            &workersWg,
-		workers:              workers,
-		synchronizer:         synchronizer,
-		daemonAndWorkersChan: daemonAndWorkersChan,
-		workersAndSyncChan:   workersAndSyncChan,
+		syncWg:                   &syncWg,
+		workersWg:                &workersWg,
+		workers:                  workers,
+		syncEngine:               syncEngine,
+		daemonAndWorkersChan:     daemonAndWorkersChan,
+		workersAndSyncChan:       workersAndSyncChan,
 	}
 }
 
 func (a *app) Run() {
 
-	go a.startSynchronizer()
+	go a.startSyncEngine()
 	go a.startWorkers()
 	go a.startDaemon()
 	go a.startHttpServer()
@@ -138,9 +147,9 @@ func (a *app) startWorkers() {
 	log.Println("workers have started")
 }
 
-func (a *app) startSynchronizer() {
+func (a *app) startSyncEngine() {
 	a.syncWg.Add(1)
-	go a.synchronizer.Start(a.syncWg)
+	go a.syncEngine.Start(a.syncWg)
 }
 
 func (a *app) shutdown() {
@@ -168,12 +177,6 @@ func (a *app) shutdown() {
 	a.syncWg.Wait()
 	log.Println("synchronizer has stopped")
 
-	// fmt.Println(store.PathWithIds)
-	for path, id := range store.PathWithIds {
-		fmt.Println(path)
-		fmt.Println(id)
-	}
-
 	writeToFilesWatching(store.PathWithIds)
 	log.Println("wrote to files_watching.txt")
 
@@ -189,12 +192,28 @@ func writeToFilesWatching(paths map[string]string) {
 
 	for eachPath, id := range paths {
 		path = path + eachPath + "--" + id + "]]"
-		fmt.Println(path)
 	}
-
 
 	err := os.WriteFile("../../files_watching.txt", []byte(path), 0644)
 	if err != nil {
 		fmt.Println("failed to write to files_watching.txt : %w", err)
 	}
+}
+
+func createFilesWatching() {
+	osFile, err := os.OpenFile("../../files_watching.txt", os.O_CREATE, os.ModePerm)
+	if err != nil {
+		log.Fatalf("failed to create files_watching : %v", err)
+	}
+
+	osFile.Close()
+}
+
+func createLogsFile() {
+	osFile, err := os.OpenFile("../../logs.txt", os.O_CREATE, os.ModePerm)
+	if err != nil {
+		log.Fatalf("failed to create logs.txt : %v", err)
+	}
+
+	osFile.Close()
 }

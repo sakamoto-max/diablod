@@ -1,0 +1,168 @@
+package syncengine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/sakamoto-max/diablod/internals/domain"
+	"github.com/sakamoto-max/diablod/internals/domain/dto"
+)
+
+type SyncEngine struct {
+	ctx           context.Context
+	workersChan   chan domain.EventData
+	client        *http.Client
+	LambdaHost    string
+	LambdaPort    string
+	ticker        *time.Ticker
+	Events        []domain.EventData
+	NewSuiteEvent []domain.EventData
+}
+
+func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ticker, lambdaHost string, lambdaPort string) *SyncEngine {
+	client := &http.Client{}
+
+	return &SyncEngine{
+		ctx:           ctx,
+		client:        client,
+		LambdaHost:    lambdaHost,
+		LambdaPort:    lambdaPort,
+		workersChan:   workersChan,
+		ticker:        ticker,
+		Events:        make([]domain.EventData, 0),
+		NewSuiteEvent: make([]domain.EventData, 0),
+	}
+}
+
+func (s *SyncEngine) Start(wg *sync.WaitGroup) {
+	defer wg.Done()
+
+	log.Println("synchronizer has started")
+
+	for {
+		select {
+		case <-s.ctx.Done():
+			s.sendReq()
+			return
+
+		case event := <-s.workersChan:
+
+			if event.Name == domain.NewSuite {
+				s.NewSuiteEvent = append(s.NewSuiteEvent, event)
+				continue
+			}
+
+			s.Events = append(s.Events, event)
+
+		case <-s.ticker.C:
+			s.sendReq()
+		}
+	}
+}
+
+func (s *SyncEngine) sendReq() {
+	if len(s.NewSuiteEvent) > 0 {
+		err := s.sendNewSuitesReq(makeNewSuitesReq(s.NewSuiteEvent))
+		if err != nil {
+			log.Println(err)
+		}
+		s.NewSuiteEvent = make([]domain.EventData, 0)
+	}
+
+	if len(s.Events) > 0 {
+		err := s.sendEventsReq(makeEventsReq(s.Events))
+		if err != nil {
+			log.Println(err)
+		}
+		s.Events = make([]domain.EventData, 0)
+	}
+}
+
+func makeNewSuitesReq(Files []domain.EventData) []byte {
+
+	newSuites := make(map[string][]dto.Event)
+
+	for _, file := range Files {
+		if _, ok := newSuites[file.RootName]; !ok {
+			newSuites[file.RootName] = make([]dto.Event, 0)
+		}
+
+		newSuites[file.RootName] = append(newSuites[file.RootName], dto.ToEvent(file))
+	}
+
+	var newSuitesReq dto.NewSuiteReq
+
+	for rootName, files := range newSuites {
+		newSuite := dto.Suite{
+			Name:  rootName,
+			Files: files,
+		}
+		newSuitesReq.Suites = append(newSuitesReq.Suites, newSuite)
+	}
+
+	jsonData, _ := json.Marshal(newSuitesReq)
+
+	return jsonData
+}
+
+func makeEventsReq(Events []domain.EventData) []byte {
+	var events dto.EventReq
+
+	for _, event := range Events {
+		d := dto.ToEvent(event)
+		events.Events = append(events.Events, d)
+	}
+
+	jsonData, _ := json.Marshal(events)
+
+	return jsonData
+}
+
+func (s *SyncEngine) sendNewSuitesReq(data []byte) error {
+
+	lambdaUrl := "http://" + s.LambdaHost + ":" + s.LambdaPort + "/new"
+
+	req, err := http.NewRequest("POST", lambdaUrl, bytes.NewBuffer(data))
+	if err != nil {
+		return fmt.Errorf("failed to create a new request : %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request : %w", err)
+	}
+
+	if resp.Status != "201 Created" {
+		return fmt.Errorf("error occured in creating new suites : %w", err)
+	}
+
+	return nil
+}
+
+func (s *SyncEngine) sendEventsReq(data []byte) error {
+
+	lambdaUrl := "http://" + s.LambdaHost + ":" + s.LambdaPort + "/sync"
+
+	req, err := http.NewRequest("POST", lambdaUrl, bytes.NewBuffer(data))
+	if err != nil {
+		return fmt.Errorf("failed to create a new request : %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request : %w", err)
+	}
+
+	if resp.Status != "200 OK" {
+		return fmt.Errorf("error occured in syncing : %w", err)
+	}
+
+	return nil
+}

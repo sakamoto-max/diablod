@@ -11,6 +11,7 @@ import (
 
 var PathWithIds map[string]string
 var ParentPaths map[string]string
+var PathAndSha map[string]string
 
 // need one with wathcer's id and
 
@@ -18,12 +19,14 @@ var (
 	ErrNotFound = fmt.Errorf("not found")
 )
 
-func init() {
+func Init() {
 
 	PathWithIds = make(map[string]string)
 	ParentPaths = make(map[string]string)
+	PathAndSha = make(map[string]string)
 
 	pathsInBytes, err := os.ReadFile("../../files_watching.txt")
+	// pathsInBytes, err := os.ReadFile("files_watching.txt")
 	if err != nil {
 		log.Fatal(fmt.Errorf("failed to read files watching list : %w", err))
 	}
@@ -98,4 +101,16 @@ func getParentPathAndSuiteName(path string) (string, string) {
 
 func GetParentPath(suiteName string) string {
 	return ParentPaths[suiteName]
+}
+
+func AddNewSha(path string, sha string) {
+	PathAndSha[path] = sha
+}
+
+func GetSha(path string) string {
+	return PathAndSha[path]
+}
+
+func UpdateSha(path string, sha string) {
+	PathAndSha[path] = sha
 }

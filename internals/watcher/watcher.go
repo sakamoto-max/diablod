@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -115,7 +116,9 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 	w.senderWg.Add(1)
 	go w.startSender(w.senderWg)
 	w.sendStartedWatchingResponse()
-	go w.WatchErrChan(w.Md.ctx, wg)
+	w.senderWg.Add(1)
+	go w.WatchErrChan(wg)
+
 
 	for {
 		select {
@@ -139,11 +142,12 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 	}
 }
 
-func (w *Watcher) WatchErrChan(ctx context.Context, wg *sync.WaitGroup) {
+func (w *Watcher) WatchErrChan(wg *sync.WaitGroup) {
 	defer wg.Done()
 	for {
 		select {
-		case <-w.ticker.C:
+		case <-w.Md.ctx.Done():
+			log.Println("shutting down the watcher err chan")
 			return
 		case err := <-w.fsWatcher.Errors:
 			if err != nil {

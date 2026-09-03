@@ -44,6 +44,23 @@ func ToEvent(data domain.EventData) Event {
 	}
 }
 
+func ToDomainEvents(data []Event) []domain.EventData {
+	var events []domain.EventData
+
+	for _, each := range data {
+		events = append(events, domain.EventData{
+			RootName:  each.SuiteName,
+			Path:      each.Path,
+			Data:      each.Contents,
+			Name:      domain.Event(each.Event),
+			FileType:  each.FileType,
+			Sha:       each.Sha,
+			RenamedTo: each.RenamedTo,
+		})
+	}
+	return events
+}
+
 type EventReq struct {
 	Events []Event `json:"events"`
 }
@@ -67,4 +84,3 @@ type StatusResp struct {
 	FilesWatching     []string `json:"filesWatching"`
 	ConnectedToLambda string   `json:"connectedToLambda"`
 }
-

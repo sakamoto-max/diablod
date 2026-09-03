@@ -13,6 +13,11 @@ type FilesMd struct {
 	Contents []byte
 }
 
+type WatchersManagerConfig struct {
+	DeamonChan     chan WatcherOperation
+	WatchersTicker *time.Ticker
+}
+
 type WatcherCreateData struct {
 	CreateChan chan string
 	EventChan  chan EventData
@@ -23,6 +28,11 @@ type WatcherCreateData struct {
 type WatcherData struct {
 	Cancel context.CancelFunc
 	Wg     *sync.WaitGroup
+}
+
+type WatcherJob struct {
+	JobName string
+	Path    string
 }
 
 // Event types
@@ -50,9 +60,8 @@ type EventData struct {
 	Data      []byte
 	Name      Event
 	RenamedTo string
-	// Target    string
-	FileType  string
-	Sha       string
+	FileType string
+	Sha      string
 }
 
 type WatcherResp struct {
@@ -60,6 +69,11 @@ type WatcherResp struct {
 	Err      error
 }
 
+type NewWatcherResp struct {
+	Response string
+	// Err      error
+	Data []EventData
+}
 
 // type newSuiteDto struct {
 // 	suiteName string
@@ -69,3 +83,10 @@ type WatcherResp struct {
 // type newSuiteReq struct {
 // 	suite []newSuiteDto
 // }
+
+type WatcherOperation struct {
+	Operation       string
+	Path            string
+	WatcherResponse string
+	Error           error
+}

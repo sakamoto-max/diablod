@@ -15,6 +15,7 @@ type Config struct {
 	SynchronizerConfig SynchronizerConf `validate:"required"`
 	DiabloConfig       DiabloConf       `validate:"required"`
 	WorkersConfig      WorkersConf      `validate:"required"`
+	LambdaConfig       LambdaConf       `validate:"required"`
 }
 
 type HTTP struct {
@@ -32,6 +33,12 @@ type DiabloConf struct {
 
 type WorkersConf struct {
 	NumberOfWorkers int `validate:"required"`
+}
+
+type LambdaConf struct {
+	// Url string `validate:"required"`
+	Host string `validate:"required"`
+	Port string `validate:"required"`
 }
 
 func New() *Config {
@@ -74,12 +81,18 @@ func New() *Config {
 		TickerTimeInSeconds: synchronizerTickerTimeInSecondsInt,
 	}
 
+	lambdaConfig := LambdaConf{
+		Host: os.Getenv("LAMBDA_HOST"),
+		Port: os.Getenv("LAMBDA_PORT"),
+	}
+
 	config := &Config{
 		HTTP:               http,
 		DiabloConfig:       diabloConfig,
 		WatcherConfig:      watcherConfig,
 		SynchronizerConfig: synchronizerConfig,
 		WorkersConfig:      workersConfig,
+		LambdaConfig:       lambdaConfig,
 	}
 
 	newValidator := validator.New()
