@@ -154,15 +154,6 @@ func getFileContents(path string) ([]byte, error) {
 	return data, nil
 }
 
-// func (w *Worker) GetData(path string) ([]byte, error) {
-// 	dataInBytes, err := os.ReadFile(path)
-// 	if err != nil {
-// 		return nil, fmt.Errorf("failed to get the data : %w", err)
-// 	}
-
-// 	return dataInBytes, nil
-// }
-
 func cleanPath(path string, rootName string) string {
 
 	splitedPaths := strings.Split(path, `\`)
@@ -185,26 +176,3 @@ func GetFileType(path string) (string, error) {
 	return "file", nil
 
 }
-
-// func GetData(event domain.EventData) domain.EventData {
-
-// 	for i := range event.FilesData {
-// 		contents, err := os.ReadFile(event.FilesData[i].Path)
-// 		if err != nil {
-// 			fmt.Println(err)
-// 			return domain.EventData{}
-// 		}
-
-// 		fileType, err := GetFileType(event.FilesData[i].Path)
-// 		if err != nil {
-// 			fmt.Println(err)
-// 			return domain.EventData{}
-// 		}
-
-// 		event.FilesData[i].Type = fileType
-// 		event.FilesData[i].Contents = contents
-// 		event.FilesData[i].Path = CleanPath(event.FilesData[i].Path, event.RootName)
-// 	}
-
-// 	return event
-// }

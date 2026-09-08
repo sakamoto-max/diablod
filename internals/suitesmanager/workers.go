@@ -28,7 +28,7 @@ func MakeWorkers(numberOfWorkers int, managerChan <-chan domain.EventData) []Wor
 	return workers
 }
 
-func (w *Worker) Start(wg *sync.WaitGroup) {
+func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 	defer wg.Done()
 	for {
 		data, ok := <-w.managerChan
@@ -36,7 +36,10 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 			return
 		}
 
-		parentPath := store.GetParentPath(data.RootName)
+		if parentPath == "" {
+			parentPath = store.GetParentPath(data.RootName)
+		}
+
 
 		switch data.Name {
 		case domain.Renamed:
@@ -157,6 +160,8 @@ func deleteFile(parentPath string, path string) error {
 	}
 	return nil
 }
+
+
 
 func getParentAndFileName(path string) (string, string) {
 	allFiles := strings.Split(path, `\`)

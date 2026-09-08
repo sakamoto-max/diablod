@@ -62,23 +62,21 @@ func NewApp(config *config.Config) *app {
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 
 	// make workers
-	workers := workers.MakeWorkers(5, daemonAndWorkersChan, workersAndSyncChan)
+	workers := workers.MakeWorkers(config.WorkersConfig.NumberOfWorkers, daemonAndWorkersChan, workersAndSyncChan)
 
-	watcherTicker := time.NewTicker(time.Minute * 10)
-	syncTicker := time.NewTicker(time.Minute * 5)
+	watcherTicker := time.NewTicker(time.Second * time.Duration(config.WatcherConfig.TickerTimeInSeconds))
+	syncTicker := time.NewTicker(time.Second * time.Duration(config.SynchronizerConfig.TickerTimeInSeconds))
 
 	// make daemon
-	numberOfWorkersForSuitesManager := 5
+	numberOfWorkersForSuitesManager := config.WorkersConfig.NumberOfWorkers
 	daemon := daemon.New(
 		daemonCtx,
 		daemonAndHandlersChan,
 		daemonAndWorkersChan,
 		watcherTicker,
 		numberOfWorkersForSuitesManager,
+		config,
 	)
-
-	// make synchronizer
-	// synchronizer := synchronizer.New(syncCtx, workersAndSyncChan, syncTicker)\
 
 	syncCtx, syncCancel := context.WithCancel(context.Background())
 	syncEngine := syncengine.New(syncCtx, workersAndSyncChan, syncTicker, config.LambdaConfig.Host, config.LambdaConfig.Port)

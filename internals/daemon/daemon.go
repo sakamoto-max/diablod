@@ -2,12 +2,13 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"log"
-	"net/http"
 	"sync"
 	"time"
 
 	"github.com/sakamoto-max/diablod/internals/client"
+	"github.com/sakamoto-max/diablod/internals/config"
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
 	"github.com/sakamoto-max/diablod/internals/store"
@@ -27,24 +28,19 @@ type Daemon struct {
 	WorkersChan           chan<- domain.EventData
 }
 
-func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.EventData, watcherTicker *time.Ticker, numberOfWorkers int) *Daemon {
+func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.EventData, watcherTicker *time.Ticker, numberOfWorkers int, config *config.Config) *Daemon {
 
-	// watcherManagerChan := make(chan domain.WatcherOperation, 1)
 	watcherManagerChan := make(chan domain.WatcherOperation)
-	// watchersManagerConfig := domain.WatchersManagerConfig{
-	// 	DeamonChan:     watcherManagerChan,
-	// 	WatchersTicker: watcherTicker,
-	// }
+
 	var watcherManagerWg sync.WaitGroup
 
 	watchersManagerCtx, watchersManagerCancel := context.WithCancel(context.Background())
-	// watcherCtx, watcherCancel := context.WithCancel(ctx)
 
 	watchersManager := watchersmanager.New(watchersManagerCtx, workersChan, watcherManagerChan, watcherTicker)
 
 	suitesManager := suitesmanager.New(numberOfWorkers)
 
-	client := client.New()
+	client := client.New(config)
 
 	return &Daemon{
 		watchersManager:       watchersManager,
@@ -64,10 +60,9 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 	log.Println("daemon has started")
 
-	data, err := d.client.GetDataFromLambda()
+	data, err := d.client.GetUpdates()
 	if err != nil {
 		log.Printf("failed to get data from lambda : %v", err)
-		// handle error
 	}
 
 	if len(data) > 0 {
@@ -90,8 +85,13 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 
 			switch input.Operation {
 			case "sync":
-				// todo
+				err := d.Sync(input.SuiteName, input.Path)
+				if err != nil {
+					d.HttpChan <- dto.Http{Response: err.Error()}
+					continue
+				}
 
+				d.HttpChan <- dto.Http{Response: "synced"}
 			case "status":
 
 				response := d.Status()
@@ -139,20 +139,7 @@ func (d *Daemon) stop() {
 
 func (d *Daemon) Status() *dto.StatusResp {
 
-	connectedToLambda := "yes"
-
-	httpClient := http.Client{}
-	req, err := http.NewRequest("GET", "http://localhost:3334/status", nil)
-	if err != nil {
-		log.Println("failed to create new request to find the whether connected to lambda or not : %w", err)
-		connectedToLambda = "no"
-	}
-
-	_, err = httpClient.Do(req)
-	if err != nil {
-		log.Println("failed to send request to lambda : %w", err)
-		connectedToLambda = "no"
-	}
+	connectedToLambda := d.client.IsConnectedToLambda()
 
 	response := dto.StatusResp{
 		DeamonStatus:      "running",
@@ -161,4 +148,15 @@ func (d *Daemon) Status() *dto.StatusResp {
 	}
 
 	return &response
+}
+
+func (d *Daemon) Sync(suiteName string, parentPath string) error {
+
+	suite, err := d.client.GetSuite(suiteName)
+	if err != nil {
+		return fmt.Errorf("failed to get suite details from lambda : %w", err)
+	}
+
+	d.suitesManager.CreateSuite(parentPath, *suite)
+	return nil
 }

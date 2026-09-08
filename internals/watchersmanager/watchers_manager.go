@@ -219,8 +219,6 @@ func (w *WatchersManager) checkIfAlreadyWatching(path string) bool {
 	return true
 }
 
-// start a new watcher
-
 func (w *WatchersManager) StopWatcher(path string) error {
 
 	watching := w.checkIfAlreadyWatching(path)

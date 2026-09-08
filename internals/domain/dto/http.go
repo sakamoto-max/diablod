@@ -61,6 +61,16 @@ func ToDomainEvents(data []Event) []domain.EventData {
 	return events
 }
 
+func ToDomainEventAndCreatedEvent(data Event) domain.EventData {
+	return domain.EventData{
+		RootName: data.SuiteName,
+		Path:     data.Path,
+		Data:     data.Contents,
+		FileType: data.FileType,
+		Name:     domain.Created,
+	}
+}
+
 type EventReq struct {
 	Events []Event `json:"events"`
 }
@@ -74,7 +84,6 @@ type SyncResp struct {
 	SuiteName string  `json:"name"`
 	Files     []Event `json:"files"`
 }
-
 type AliveReq struct {
 	Ip string `json:"ip"`
 }

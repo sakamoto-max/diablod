@@ -36,7 +36,6 @@ type WorkersConf struct {
 }
 
 type LambdaConf struct {
-	// Url string `validate:"required"`
 	Host string `validate:"required"`
 	Port string `validate:"required"`
 }

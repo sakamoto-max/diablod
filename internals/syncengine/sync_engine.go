@@ -86,6 +86,10 @@ func (s *SyncEngine) sendReq() {
 
 func makeNewSuitesReq(Files []domain.EventData) []byte {
 
+	for _, file := range Files {
+		fmt.Println(file)
+	}
+
 	newSuites := make(map[string][]dto.Event)
 
 	for _, file := range Files {
@@ -139,8 +143,8 @@ func (s *SyncEngine) sendNewSuitesReq(data []byte) error {
 		return fmt.Errorf("failed to send request : %w", err)
 	}
 
-	if resp.Status != "201 Created" {
-		return fmt.Errorf("error occured in creating new suites : %w", err)
+	if resp.StatusCode != 201 {
+		return fmt.Errorf("error occured in creating new suites")
 	}
 
 	return nil
@@ -166,3 +170,7 @@ func (s *SyncEngine) sendEventsReq(data []byte) error {
 
 	return nil
 }
+
+// func Batch(data []domain.EventData) []domain.EventData {
+
+// }

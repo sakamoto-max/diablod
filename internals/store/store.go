@@ -5,8 +5,13 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
+)
+
+var (
+	mu sync.Mutex
 )
 
 var PathWithIds map[string]string
@@ -26,7 +31,6 @@ func Init() {
 	PathAndSha = make(map[string]string)
 
 	pathsInBytes, err := os.ReadFile("../../files_watching.txt")
-	// pathsInBytes, err := os.ReadFile("files_watching.txt")
 	if err != nil {
 		log.Fatal(fmt.Errorf("failed to read files watching list : %w", err))
 	}
@@ -104,7 +108,9 @@ func GetParentPath(suiteName string) string {
 }
 
 func AddNewSha(path string, sha string) {
+	mu.Lock()
 	PathAndSha[path] = sha
+	mu.Unlock()
 }
 
 func GetSha(path string) string {

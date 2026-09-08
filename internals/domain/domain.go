@@ -71,18 +71,8 @@ type WatcherResp struct {
 
 type NewWatcherResp struct {
 	Response string
-	// Err      error
 	Data []EventData
 }
-
-// type newSuiteDto struct {
-// 	suiteName string
-// 	FilesData []EventData
-// }
-
-// type newSuiteReq struct {
-// 	suite []newSuiteDto
-// }
 
 type WatcherOperation struct {
 	Operation       string
