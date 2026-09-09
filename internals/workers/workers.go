@@ -1,6 +1,8 @@
 package workers
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -59,7 +61,7 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 				sha := calculateSha(contents)
 				store.AddNewSha(event.Path, sha)
 
-				event.Data = contents
+				event.Data = compress(contents)
 				event.Sha = sha
 
 			case "dir":
@@ -94,7 +96,7 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 			}
 			store.UpdateSha(event.Path, newSha)
 
-			event.Data = contents
+			event.Data = compress(contents)
 			event.Sha = newSha
 		}
 
@@ -176,3 +178,23 @@ func GetFileType(path string) (string, error) {
 	return "file", nil
 
 }
+
+func compress(data []byte) []byte {
+	var buf bytes.Buffer
+
+	gz := gzip.NewWriter(&buf)
+
+	_, err := gz.Write(data)
+	if err != nil {
+		panic(err)
+	}
+
+	err = gz.Close()
+	if err != nil {
+		panic(err)
+	}
+
+	return buf.Bytes()
+}
+
+

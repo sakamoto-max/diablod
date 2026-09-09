@@ -1,7 +1,10 @@
 package suitesmanager
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +42,6 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 		if parentPath == "" {
 			parentPath = store.GetParentPath(data.RootName)
 		}
-
 
 		switch data.Name {
 		case domain.Renamed:
@@ -137,7 +139,7 @@ func makeFile(dirPath string, path string) error {
 
 func writeToFile(dirPath string, path string, contents []byte) error {
 	path = filepath.Join(dirPath, path)
-	err := os.WriteFile(path, contents, os.ModePerm)
+	err := os.WriteFile(path, decompress(contents), os.ModePerm)
 	if err != nil {
 		return fmt.Errorf("failed to write to file %v : %w", path, err)
 	}
@@ -161,8 +163,6 @@ func deleteFile(parentPath string, path string) error {
 	return nil
 }
 
-
-
 func getParentAndFileName(path string) (string, string) {
 	allFiles := strings.Split(path, `\`)
 
@@ -170,4 +170,14 @@ func getParentAndFileName(path string) (string, string) {
 	fileName := allFiles[len(allFiles)-1]
 
 	return parentPath, fileName
+}
+
+func decompress(data []byte) []byte {
+
+	reader, _ := gzip.NewReader(bytes.NewReader(data))
+	defer reader.Close()
+
+	decompressedData, _ := io.ReadAll(reader)
+
+	return decompressedData
 }

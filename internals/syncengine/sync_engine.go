@@ -62,21 +62,27 @@ func (s *SyncEngine) Start(wg *sync.WaitGroup) {
 
 		case <-s.ticker.C:
 			s.sendReq()
+			s.Events = make([]domain.EventData, 0)
+			s.NewSuiteEvent = make([]domain.EventData, 0)
 		}
 	}
 }
 
 func (s *SyncEngine) sendReq() {
 	if len(s.NewSuiteEvent) > 0 {
-		err := s.sendNewSuitesReq(makeNewSuitesReq(s.NewSuiteEvent))
+
+		newSuitesReq := s.makeSuitesReq()
+
+		err := s.sendNewSuitesReq(newSuitesReq)
 		if err != nil {
 			log.Println(err)
 		}
-		s.NewSuiteEvent = make([]domain.EventData, 0)
+
 	}
 
 	if len(s.Events) > 0 {
-		err := s.sendEventsReq(makeEventsReq(s.Events))
+		eventsReq := s.makeEventsReq(s.Events)
+		err := s.sendEventsReq(eventsReq)
 		if err != nil {
 			log.Println(err)
 		}
@@ -84,15 +90,11 @@ func (s *SyncEngine) sendReq() {
 	}
 }
 
-func makeNewSuitesReq(Files []domain.EventData) []byte {
-
-	for _, file := range Files {
-		fmt.Println(file)
-	}
+func (s *SyncEngine) makeSuitesReq() []byte {
 
 	newSuites := make(map[string][]dto.Event)
 
-	for _, file := range Files {
+	for _, file := range s.NewSuiteEvent {
 		if _, ok := newSuites[file.RootName]; !ok {
 			newSuites[file.RootName] = make([]dto.Event, 0)
 		}
@@ -115,7 +117,7 @@ func makeNewSuitesReq(Files []domain.EventData) []byte {
 	return jsonData
 }
 
-func makeEventsReq(Events []domain.EventData) []byte {
+func (s *SyncEngine) makeEventsReq(Events []domain.EventData) []byte {
 	var events dto.EventReq
 
 	for _, event := range Events {

@@ -26,7 +26,6 @@ type app struct {
 	HttpServer *http.Server
 	Daemon     *daemon.Daemon
 	workers    []*workers.Worker
-	// synchronizer             *synchronizer.Synchronizer\
 	syncEngine               *syncengine.SyncEngine
 	ChanforDaemonAndHandlers chan dto.Http
 	DaemonWg                 *sync.WaitGroup
