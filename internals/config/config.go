@@ -1,12 +1,12 @@
 package config
 
 import (
-	"log"
 	"os"
 	"strconv"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/sakamoto-max/diablod/internals/env"
+	"github.com/sakamoto-max/diablod/internals/logger"
 )
 
 type Config struct {
@@ -16,6 +16,7 @@ type Config struct {
 	DiabloConfig       DiabloConf       `validate:"required"`
 	WorkersConfig      WorkersConf      `validate:"required"`
 	LambdaConfig       LambdaConf       `validate:"required"`
+	Logger             *logger.Logger
 }
 
 type HTTP struct {
@@ -42,6 +43,8 @@ type LambdaConf struct {
 
 func New() *Config {
 
+	logger := logger.New()
+
 	env.Load("../../app.env")
 
 	http := HTTP{
@@ -51,7 +54,7 @@ func New() *Config {
 	numberOfWorkers := os.Getenv("NUMBER_OF_WORKERS")
 	numberOfWorkersInt, err := strconv.Atoi(numberOfWorkers)
 	if err != nil {
-		log.Fatal("failed to convert number of workers to int : %w", err)
+		logger.Fatalf("failed to convert number of workers to int : %w", err)
 	}
 
 	workersConfig := WorkersConf{
@@ -63,7 +66,7 @@ func New() *Config {
 	watcherTickerTimeInSeconds := os.Getenv("WATCHER_TICKER_TIME_IN_SECONDS")
 	watcherTickerTimeInSecondsInt, err := strconv.Atoi(watcherTickerTimeInSeconds)
 	if err != nil {
-		log.Fatal("failed to convert watcher ticker time to int : %w", err)
+		logger.Fatalf("failed to convert watcher ticker time to int : %w", err)
 	}
 
 	watcherConfig := WatcherConf{
@@ -73,7 +76,7 @@ func New() *Config {
 	synchronizerTickerTimeInSeconds := os.Getenv("SYNCHRONIZER_TICKER_TIME_IN_SECONDS")
 	synchronizerTickerTimeInSecondsInt, err := strconv.Atoi(synchronizerTickerTimeInSeconds)
 	if err != nil {
-		log.Fatal("failed to convert synchronizer ticker time to int : %w", err)
+		logger.Fatalf("failed to convert synchronizer ticker time to int : %w", err)
 	}
 
 	synchronizerConfig := SynchronizerConf{
@@ -92,13 +95,14 @@ func New() *Config {
 		SynchronizerConfig: synchronizerConfig,
 		WorkersConfig:      workersConfig,
 		LambdaConfig:       lambdaConfig,
+		Logger:             logger,
 	}
 
 	newValidator := validator.New()
 
 	err = newValidator.Struct(config)
 	if err != nil {
-		log.Fatal(err)
+		logger.Fatal(err.Error())
 	}
 
 	return config

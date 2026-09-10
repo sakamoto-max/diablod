@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 
 	"github.com/sakamoto-max/diablod/internals/config"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
+	"github.com/sakamoto-max/diablod/internals/logger"
 )
 
 var (
@@ -21,17 +21,20 @@ type Client struct {
 	client *http.Client
 	host   string
 	port   string
+	logger *logger.Logger
 }
 
-func New(config *config.Config) *Client {
+func New(config *config.Config, logger *logger.Logger) *Client {
 
 	return &Client{
 		client: &http.Client{},
 		host:   config.LambdaConfig.Host,
 		port:   config.LambdaConfig.Port,
+		logger: logger,
 	}
 }
 
+// send client id instead of ip
 func (h *Client) GetUpdates() ([]dto.Event, error) {
 
 	ip, err := getIpAddress()
@@ -53,6 +56,10 @@ func (h *Client) GetUpdates() ([]dto.Event, error) {
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
+		// if errors.Is(err, syscall.ECONNREFUSED) {
+		// 	return h.ExpoBackOff()
+		// }
+
 		return nil, fmt.Errorf("failed to send the request :%w", err)
 	}
 
@@ -65,6 +72,29 @@ func (h *Client) GetUpdates() ([]dto.Event, error) {
 
 	return response, err
 }
+
+func (h *Client) Register() (string, error) {
+
+	url := "http://" + h.host + ":" + h.port + "/register"
+	req, err := http.NewRequest("POST", url, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create a new request : %w", err)
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to send the request :%w", err)
+	}
+
+	var data dto.ClientRegisterResp
+	json.NewDecoder(resp.Body).Decode(&data)
+
+	return data.Id, nil
+}
+
+// func (h *Client) ExpoBackOff() ([]dto.Event, error) {
+// 	h.logger.Info("exposing back off")
+// 	return nil, nil
+// }
 
 func getIpAddress() (string, error) {
 	conn, err := net.Dial("udp", "8.8.8.8:80")
@@ -120,13 +150,13 @@ func (h *Client) IsConnectedToLambda() string {
 
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		log.Println("failed to create new request to find the whether connected to lambda or not : %w", err)
+		h.logger.Errorf("failed to create new request to find the whether connected to lambda or not : %w", err)
 		connectedToLambda = "no"
 	}
 
 	_, err = h.client.Do(req)
 	if err != nil {
-		log.Println("failed to send request to lambda : %w", err)
+		h.logger.Errorf("failed to send request to lambda : %w", err)
 		connectedToLambda = "no"
 	}
 

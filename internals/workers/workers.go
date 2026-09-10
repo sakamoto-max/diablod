@@ -6,14 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
 	"sync"
-
 	"github.com/sakamoto-max/diablod/internals/domain"
+	"github.com/sakamoto-max/diablod/internals/logger"
 	"github.com/sakamoto-max/diablod/internals/store"
 )
 
@@ -21,9 +20,13 @@ type Worker struct {
 	id         int
 	daemonChan <-chan domain.EventData
 	syncChan   chan domain.EventData
+	store      *store.Store
+	logger     *logger.Logger
 }
 
-func MakeWorkers(numberOfWorkers int, daemonChan chan domain.EventData, syncChan chan domain.EventData) []*Worker {
+func MakeWorkers(numberOfWorkers int, daemonChan chan domain.EventData, syncChan chan domain.EventData, store *store.Store, logger *logger.Logger) []*Worker {
+
+	logger.Infof("making %v workers", numberOfWorkers)
 
 	var workers []*Worker
 
@@ -32,6 +35,8 @@ func MakeWorkers(numberOfWorkers int, daemonChan chan domain.EventData, syncChan
 			id:         i,
 			daemonChan: daemonChan,
 			syncChan:   syncChan,
+			store:      store,
+			logger:     logger,
 		}
 
 		workers = append(workers, &worker)
@@ -43,6 +48,8 @@ func MakeWorkers(numberOfWorkers int, daemonChan chan domain.EventData, syncChan
 func (w *Worker) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 
+	w.logger.Infof("worker %v has started", w.id)
+
 	for {
 		event, ok := <-w.daemonChan
 		if !ok {
@@ -53,48 +60,37 @@ func (w *Worker) Start(wg *sync.WaitGroup) {
 
 			switch event.FileType {
 			case "file":
-				contents, err := getFileContents(event.Path)
-				if err != nil {
-					// todo
-				}
+				contents := getFileContents(event.Path)
 
 				sha := calculateSha(contents)
-				store.AddNewSha(event.Path, sha)
+				w.store.AddNewSha(event.Path, sha)
 
 				event.Data = compress(contents)
 				event.Sha = sha
 
 			case "dir":
-				empty, err := IsAnEmptyDir(event.Path)
-				if err != nil {
-					// todo
-				}
+				empty := IsAnEmptyDir(event.Path)
 				if !empty {
 					continue
 				}
 			}
 		case domain.Created:
-			fileType, err := GetFileType(event.Path)
-			if err != nil {
-				// todo
-			}
+			fileType := GetFileType(event.Path)
 			event.FileType = fileType
 		case domain.Deleted:
 		case domain.Renamed:
 			event.RenamedTo = cleanPath(event.RenamedTo, event.RootName)
 		case domain.Written:
 
-			oldSha := store.GetSha(event.Path)
+			oldSha := w.store.GetSha(event.Path)
 
-			contents, err := getFileContents(event.Path)
-			if err != nil {
-				// todo
-			}
+			contents := getFileContents(event.Path)
+
 			newSha := calculateSha(contents)
 			if oldSha == newSha {
 				continue
 			}
-			store.UpdateSha(event.Path, newSha)
+			w.store.AddNewSha(event.Path, newSha)
 
 			event.Data = compress(contents)
 			event.Sha = newSha
@@ -130,30 +126,23 @@ func calculateSha(data []byte) string {
 	return checksumString
 }
 
-func IsAnEmptyDir(path string) (bool, error) {
+func IsAnEmptyDir(path string) bool {
 
-	file, err := os.Open(path)
-	if err != nil {
-		return false, fmt.Errorf("failed to open the file %v : %w", path, err)
-	}
+	file, _ := os.Open(path)
 
-	_, err = file.Readdirnames(1)
+	_, err := file.Readdirnames(1)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return true, nil
+			return true
 		}
 	}
 
-	return false, nil
+	return false
 }
 
-func getFileContents(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get the data : %w", err)
-	}
-
-	return data, nil
+func getFileContents(path string) []byte {
+	data, _ := os.ReadFile(path)
+	return data
 }
 
 func cleanPath(path string, rootName string) string {
@@ -165,18 +154,14 @@ func cleanPath(path string, rootName string) string {
 	return strings.Join(splitedPaths[rootIndex:], `\`)
 }
 
-func GetFileType(path string) (string, error) {
-	file, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
+func GetFileType(path string) string {
+	file, _ := os.Stat(path)
 
 	if file.IsDir() {
-		return "dir", nil
+		return "dir"
 	}
 
-	return "file", nil
-
+	return "file"
 }
 
 func compress(data []byte) []byte {
@@ -196,5 +181,3 @@ func compress(data []byte) []byte {
 
 	return buf.Bytes()
 }
-
-

@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/sakamoto-max/diablod/internals/logger"
 
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
@@ -23,9 +24,10 @@ type SyncEngine struct {
 	ticker        *time.Ticker
 	Events        []domain.EventData
 	NewSuiteEvent []domain.EventData
+	logger        *logger.Logger
 }
 
-func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ticker, lambdaHost string, lambdaPort string) *SyncEngine {
+func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ticker, lambdaHost string, lambdaPort string, logger *logger.Logger) *SyncEngine {
 	client := &http.Client{}
 
 	return &SyncEngine{
@@ -37,13 +39,14 @@ func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ti
 		ticker:        ticker,
 		Events:        make([]domain.EventData, 0),
 		NewSuiteEvent: make([]domain.EventData, 0),
+		logger:        logger,
 	}
 }
 
 func (s *SyncEngine) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	log.Println("synchronizer has started")
+	s.logger.Info("sync engine has started")
 
 	for {
 		select {
@@ -75,7 +78,7 @@ func (s *SyncEngine) sendReq() {
 
 		err := s.sendNewSuitesReq(newSuitesReq)
 		if err != nil {
-			log.Println(err)
+			s.logger.Info(err.Error())
 		}
 
 	}
@@ -84,7 +87,7 @@ func (s *SyncEngine) sendReq() {
 		eventsReq := s.makeEventsReq(s.Events)
 		err := s.sendEventsReq(eventsReq)
 		if err != nil {
-			log.Println(err)
+			s.logger.Info(err.Error())
 		}
 		s.Events = make([]domain.EventData, 0)
 	}

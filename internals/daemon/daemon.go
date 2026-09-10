@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/sakamoto-max/diablod/internals/config"
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
+	"github.com/sakamoto-max/diablod/internals/logger"
 	"github.com/sakamoto-max/diablod/internals/store"
 	"github.com/sakamoto-max/diablod/internals/suitesmanager"
 	"github.com/sakamoto-max/diablod/internals/watchersmanager"
@@ -26,9 +26,11 @@ type Daemon struct {
 	HttpChan              chan dto.Http
 	ShutdownCtx           context.Context
 	WorkersChan           chan<- domain.EventData
+	store                 *store.Store
+	logger                *logger.Logger
 }
 
-func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.EventData, watcherTicker *time.Ticker, numberOfWorkers int, config *config.Config) *Daemon {
+func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.EventData, watcherTicker *time.Ticker, numberOfWorkers int, config *config.Config, store *store.Store, logger *logger.Logger) *Daemon {
 
 	watcherManagerChan := make(chan domain.WatcherOperation)
 
@@ -36,11 +38,11 @@ func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.
 
 	watchersManagerCtx, watchersManagerCancel := context.WithCancel(context.Background())
 
-	watchersManager := watchersmanager.New(watchersManagerCtx, workersChan, watcherManagerChan, watcherTicker)
+	watchersManager := watchersmanager.New(watchersManagerCtx, workersChan, watcherManagerChan, watcherTicker, store, logger)
 
-	suitesManager := suitesmanager.New(numberOfWorkers)
+	suitesManager := suitesmanager.New(numberOfWorkers, store)
 
-	client := client.New(config)
+	client := client.New(config, logger)
 
 	return &Daemon{
 		watchersManager:       watchersManager,
@@ -52,24 +54,20 @@ func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.
 		WorkersChan:           workersChan,
 		client:                client,
 		suitesManager:         suitesManager,
+		logger:                logger,
+		store:                 store,
 	}
 }
 
 func (d *Daemon) Start(wg *sync.WaitGroup) {
 
 	defer wg.Done()
-	log.Println("daemon has started")
+	d.logger.Info("daemon has started")
 
-	data, err := d.client.GetUpdates()
-	if err != nil {
-		log.Printf("failed to get data from lambda : %v", err)
-	}
-
-	if len(data) > 0 {
-		log.Println("got updates from the remote server")
-		d.suitesManager.UpdateSuites(dto.ToDomainEvents(data))
+	if d.store.GetDaemonId() == "" {
+		d.RegisterWithLambda()
 	} else {
-		log.Println("got no new updates from the remote server")
+		d.SyncWithLambda()
 	}
 
 	d.watchersManagerWg.Add(1)
@@ -78,7 +76,7 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 	for {
 		select {
 		case <-d.ShutdownCtx.Done():
-			log.Println("shutdown signal received in daemon")
+			d.logger.Info("shutdown signal received in daemon")
 			d.stop()
 			return
 		case input := <-d.HttpChan:
@@ -113,6 +111,35 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 	}
 }
 
+func (d *Daemon) RegisterWithLambda() {
+	d.logger.Info("daemon havent registered with the remoter server yet")
+
+	d.logger.Info("registering with the remote server")
+
+	id, err := d.client.Register()
+	if err != nil {
+		d.logger.Errorf("failed to register to the remote server : %v", err)
+	}
+
+	d.logger.Infof("daemon has registered with the remote server with id : %v", id)
+
+	d.store.SetDaemonId(id)
+}
+
+func (d *Daemon) SyncWithLambda() {
+	data, err := d.client.GetUpdates()
+	if err != nil {
+		d.logger.Errorf("failed to get data from lambda : %v", err)
+	}
+
+	if len(data) > 0 {
+		d.logger.Info("got updates from the remote server")
+		d.suitesManager.UpdateSuites(dto.ToDomainEvents(data))
+	} else {
+		d.logger.Info("got no new updates from the remote server")
+	}
+}
+
 func (d *Daemon) SendToWatchersManager(operation string, path string) (string, error) {
 
 	d.watcherManagerChan <- domain.WatcherOperation{
@@ -132,8 +159,9 @@ func (d *Daemon) SendToWatchersManager(operation string, path string) (string, e
 
 func (d *Daemon) stop() {
 
+	d.logger.Info("stopping the watcher manager")
+
 	d.watchersManagerCancel()
-	log.Println("sent cancel")
 	d.watchersManagerWg.Wait()
 }
 
@@ -143,7 +171,7 @@ func (d *Daemon) Status() *dto.StatusResp {
 
 	response := dto.StatusResp{
 		DeamonStatus:      "running",
-		FilesWatching:     store.GetFilesWatching(),
+		FilesWatching:     d.store.GetFilesWatching(),
 		ConnectedToLambda: connectedToLambda,
 	}
 

@@ -13,6 +13,13 @@ type FilesMd struct {
 	Contents []byte
 }
 
+
+type WalkedDir struct {
+	AllFiles []FilesMd
+	OnlyFileTypes []FilesMd
+	OnlyDirTypes []FilesMd
+}
+
 type WatchersManagerConfig struct {
 	DeamonChan     chan WatcherOperation
 	WatchersTicker *time.Ticker

@@ -17,14 +17,16 @@ import (
 
 type Worker struct {
 	managerChan <-chan domain.EventData
+	store       *store.Store
 }
 
-func MakeWorkers(numberOfWorkers int, managerChan <-chan domain.EventData) []Worker {
+func MakeWorkers(numberOfWorkers int, managerChan <-chan domain.EventData, store *store.Store) []Worker {
 	var workers []Worker
 
 	for i := 0; i < numberOfWorkers; i++ {
 		workers = append(workers, Worker{
 			managerChan: managerChan,
+			store:       store,
 		})
 	}
 
@@ -40,7 +42,7 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 		}
 
 		if parentPath == "" {
-			parentPath = store.GetParentPath(data.RootName)
+			parentPath = w.store.GetParentPath(data.RootName)
 		}
 
 		switch data.Name {
@@ -59,6 +61,8 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 			if err != nil {
 				// todo : handle error
 			}
+
+			w.store.AddNewSha(data.Path, data.Sha)
 		case domain.Created:
 			switch data.FileType {
 			case "file":

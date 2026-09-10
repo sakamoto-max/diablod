@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,6 +15,7 @@ import (
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
 	handler "github.com/sakamoto-max/diablod/internals/handlers"
+	"github.com/sakamoto-max/diablod/internals/logger"
 	"github.com/sakamoto-max/diablod/internals/router"
 	"github.com/sakamoto-max/diablod/internals/store"
 	"github.com/sakamoto-max/diablod/internals/syncengine"
@@ -23,9 +23,9 @@ import (
 )
 
 type app struct {
-	HttpServer *http.Server
-	Daemon     *daemon.Daemon
-	workers    []*workers.Worker
+	HttpServer               *http.Server
+	Daemon                   *daemon.Daemon
+	workers                  []*workers.Worker
 	syncEngine               *syncengine.SyncEngine
 	ChanforDaemonAndHandlers chan dto.Http
 	DaemonWg                 *sync.WaitGroup
@@ -36,32 +36,35 @@ type app struct {
 	DaemonCtxCancel          context.CancelFunc
 	daemonAndWorkersChan     chan domain.EventData
 	workersAndSyncChan       chan domain.EventData
+	store                    *store.Store
+	logger                   *logger.Logger
 }
 
 func NewApp(config *config.Config) *app {
 
-	createLogsFile()
-	createFilesWatching()
 
-	store.Init()
+
+	// createLogsFile(logger)
+	createSetupFile(config.Logger)
+	createFilesWatching(config.Logger)
+	createShaFile(config.Logger)
+
+	store, err := store.New(config.Logger)
+	if err != nil {
+		config.Logger.Fatalf("failed to create store : %v", err)
+	}
 
 	daemonAndHandlersChan := make(chan dto.Http, 1)
 	daemonAndWorkersChan := make(chan domain.EventData, config.WorkersConfig.NumberOfWorkers*2)
 	workersAndSyncChan := make(chan domain.EventData, config.WorkersConfig.NumberOfWorkers*2)
 
 	// make http server
-	handler := handler.New(daemonAndHandlersChan)
-	router := router.New(handler)
-
-	server := http.Server{
-		Addr:    ":" + config.HTTP.Port,
-		Handler: router,
-	}
+	server := makeHttpServer(daemonAndHandlersChan, config, config.Logger)
 
 	daemonCtx, daemonCancel := context.WithCancel(context.Background())
 
 	// make workers
-	workers := workers.MakeWorkers(config.WorkersConfig.NumberOfWorkers, daemonAndWorkersChan, workersAndSyncChan)
+	workers := workers.MakeWorkers(config.WorkersConfig.NumberOfWorkers, daemonAndWorkersChan, workersAndSyncChan, store, config.Logger)
 
 	watcherTicker := time.NewTicker(time.Second * time.Duration(config.WatcherConfig.TickerTimeInSeconds))
 	syncTicker := time.NewTicker(time.Second * time.Duration(config.SynchronizerConfig.TickerTimeInSeconds))
@@ -75,10 +78,12 @@ func NewApp(config *config.Config) *app {
 		watcherTicker,
 		numberOfWorkersForSuitesManager,
 		config,
+		store,
+		config.Logger,
 	)
 
 	syncCtx, syncCancel := context.WithCancel(context.Background())
-	syncEngine := syncengine.New(syncCtx, workersAndSyncChan, syncTicker, config.LambdaConfig.Host, config.LambdaConfig.Port)
+	syncEngine := syncengine.New(syncCtx, workersAndSyncChan, syncTicker, config.LambdaConfig.Host, config.LambdaConfig.Port, config.Logger)
 
 	// make waitgroups
 	var workersWg sync.WaitGroup
@@ -86,7 +91,7 @@ func NewApp(config *config.Config) *app {
 	var daemonWg sync.WaitGroup
 
 	return &app{
-		HttpServer:               &server,
+		HttpServer:               server,
 		ChanforDaemonAndHandlers: daemonAndHandlersChan,
 		Daemon:                   daemon,
 		DaemonWg:                 &daemonWg,
@@ -98,7 +103,26 @@ func NewApp(config *config.Config) *app {
 		syncEngine:               syncEngine,
 		daemonAndWorkersChan:     daemonAndWorkersChan,
 		workersAndSyncChan:       workersAndSyncChan,
+		store:                    store,
+		logger:                   config.Logger,
 	}
+}
+
+func makeHttpServer(daemonAndHandlersChan chan dto.Http, config *config.Config, logger *logger.Logger) *http.Server {
+
+	logger.Info("making http server")
+
+	handler := handler.New(daemonAndHandlersChan)
+	router := router.New(handler)
+
+	server := http.Server{
+		Addr:    ":" + config.HTTP.Port,
+		Handler: router,
+	}
+
+	logger.Infof("http server is made at port %v", config.HTTP.Port)
+
+	return &server
 }
 
 func (a *app) Run() {
@@ -112,20 +136,21 @@ func (a *app) Run() {
 	signal.Notify(sigChan, os.Interrupt)
 	signal := <-sigChan
 
-	log.Printf("shutdown signal received : %v", signal.String())
+	a.logger.Infof("shutdown signal received : %v", signal.String())
 
 	a.shutdown()
 }
 
 func (a *app) startHttpServer() {
 
-	log.Println("http server has started at port " + a.HttpServer.Addr)
+	a.logger.Info("http server has started at port " + a.HttpServer.Addr)
+
 
 	if err := a.HttpServer.ListenAndServe(); err != nil {
 		if errors.Is(err, http.ErrServerClosed) {
 			return
 		}
-		log.Fatal(fmt.Errorf("failed to start http server : %w", err))
+		a.logger.Fatalf("failed to start http server : %w", err)
 	}
 }
 
@@ -140,8 +165,6 @@ func (a *app) startWorkers() {
 		a.workersWg.Add(1)
 		go worker.Start(a.workersWg)
 	}
-
-	log.Println("workers have started")
 }
 
 func (a *app) startSyncEngine() {
@@ -154,33 +177,43 @@ func (a *app) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := a.HttpServer.Shutdown(ctx); err != nil {
-		log.Fatal(fmt.Errorf("failed to shutdown http server : %w", err))
+		a.logger.Fatalf("failed to shutdown http server : %w", err)
 	}
 
-	log.Println("http sever has shutdown")
+	a.logger.Info("http sever has shutdown")
 
 	// stop daemon
 	a.DaemonCtxCancel()
 	a.DaemonWg.Wait()
-	log.Println("daemon has stopped")
+	a.logger.Info("daemon has stopped")
 
 	// stop workers
 	close(a.daemonAndWorkersChan)
 	a.workersWg.Wait()
-	log.Println("workers have stopped")
+	a.logger.Info("workers have stopped")
 
 	// stop synchronizer
 	a.syncCancel()
 	a.syncWg.Wait()
-	log.Println("synchronizer has stopped")
+	a.logger.Info("synchronizer has stopped")
 
-	writeToFilesWatching(store.PathWithIds)
-	log.Println("wrote to files_watching.txt")
+	writeToFilesWatching(a.store.GetAllFilesWatching())
+	writeToShaFiles(a.store.GetAllShas())
+	writeToSetup(a.store.GetDaemonId())
+	a.logger.Info("wrote to files")
 
 	close(a.ChanforDaemonAndHandlers)
 	close(a.workersAndSyncChan)
 
-	log.Println("diablo has stopped")
+	a.logger.Info("diablo has stopped")
+}
+
+
+func writeToSetup(id string) {
+	err := os.WriteFile("../../setup.txt", []byte(id), 0644)
+	if err != nil {
+		fmt.Println("failed to write to setup.txt : %w", err)
+	}
 }
 
 func writeToFilesWatching(paths map[string]string) {
@@ -197,20 +230,57 @@ func writeToFilesWatching(paths map[string]string) {
 	}
 }
 
-func createFilesWatching() {
-	osFile, err := os.OpenFile("../../files_watching.txt", os.O_CREATE, os.ModePerm)
-	if err != nil {
-		log.Fatalf("failed to create files_watching : %v", err)
+func writeToShaFiles(pathsWithSha map[string]string) {
+
+	data := ""
+
+	for path, sha := range pathsWithSha {
+		data = data + path + "--" + sha + "]]"
 	}
 
-	osFile.Close()
+	err := os.WriteFile("../../sha.txt", []byte(data), 0644)
+	if err != nil {
+		fmt.Println("failed to write to sha.txt : %w", err)
+	}
 }
 
-func createLogsFile() {
-	osFile, err := os.OpenFile("../../logs.txt", os.O_CREATE, os.ModePerm)
+func createFilesWatching(logger *logger.Logger) {
+	logger.Info("creating files_watching.txt")
+
+	osFile, err := os.OpenFile("../../files_watching.txt", os.O_CREATE, os.ModePerm)
 	if err != nil {
-		log.Fatalf("failed to create logs.txt : %v", err)
+		logger.Fatalf("failed to create files_watching : %v", err)
 	}
 
 	osFile.Close()
+
+	logger.Infof("files_watching is created")
+}
+
+func createSetupFile(logger *logger.Logger) {
+
+	logger.Info("creating setup.txt")
+
+	osFile, err := os.OpenFile("../../setup.txt", os.O_CREATE , os.ModePerm)
+	if err != nil {
+		logger.Fatalf("failed to create setup.txt : %v", err)
+	}
+
+	osFile.Close()
+
+	logger.Infof("setup.txt is created")
+}
+
+func createShaFile(logger *logger.Logger) {
+
+	logger.Info("creating sha.txt")
+
+	osFile, err := os.OpenFile("../../sha.txt", os.O_CREATE, os.ModePerm)
+	if err != nil {
+		logger.Fatalf("failed to create sha.txt : %v", err)
+	}
+
+	osFile.Close()
+
+	logger.Infof("sha.txt is created")
 }

@@ -1,77 +1,132 @@
 package store
 
 import (
+	"errors"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 	"sync"
 
 	"github.com/google/uuid"
+	"github.com/sakamoto-max/diablod/internals/logger"
+)
+
+var (
+	ErrNotFound = errors.New("not found")
 )
 
 var (
 	mu sync.Mutex
 )
 
-var PathWithIds map[string]string
-var ParentPaths map[string]string
-var PathAndSha map[string]string
-
-// need one with wathcer's id and
-
-var (
-	ErrNotFound = fmt.Errorf("not found")
-)
-
-func Init() {
-
-	PathWithIds = make(map[string]string)
-	ParentPaths = make(map[string]string)
-	PathAndSha = make(map[string]string)
-
-	pathsInBytes, err := os.ReadFile("../../files_watching.txt")
-	if err != nil {
-		log.Fatal(fmt.Errorf("failed to read files watching list : %w", err))
-	}
-
-	p := strings.Split(string(pathsInBytes), "]]")
-
-	if p[0] == "" {
-		return
-	}
-
-	for _, v := range p {
-		if v == "" {
-			continue
-		}
-
-		data := strings.Split(v, "--")
-		path := strings.TrimSpace(data[0])
-		id := strings.TrimSpace(data[1])
-
-		parentPath, suiteName := getParentPathAndSuiteName(path)
-		ParentPaths[suiteName] = parentPath
-
-		PathWithIds[path] = id
-	}
-
+type Store struct {
+	pathWithIds map[string]string
+	parentPaths map[string]string
+	pathAndSha  map[string]string
+	daemonId    string
 }
 
-func AddNewFileToWatching(path string) string {
-	id := uuid.NewString()
-	PathWithIds[path] = id
+func New(logger *logger.Logger) (*Store, error) {
 
+	logger.Info("creating store")
+
+	PathWithIds := make(map[string]string)
+	ParentPaths := make(map[string]string)
+	PathAndSha := make(map[string]string)
+
+
+	setupFile, err := os.ReadFile("../../setup.txt")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read setup.txt : %w", err)
+	}
+
+	daemonId := strings.Split(string(setupFile), "\n")[0]
+
+
+	logger.Info("reading files_watching.txt")
+	pathsInBytes, err := os.ReadFile("../../files_watching.txt")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read files_watching.txt : %w", err)
+	}
+
+	allPaths := strings.Split(string(pathsInBytes), "]]")
+
+	if len(allPaths) > 0 {
+		for _, v := range allPaths {
+			if v == "" {
+				continue
+			}
+
+			data := strings.Split(v, "--")
+			path := strings.TrimSpace(data[0])
+			id := strings.TrimSpace(data[1])
+
+			parentPath, suiteName := getParentPathAndSuiteName(path)
+			ParentPaths[suiteName] = parentPath
+
+			PathWithIds[path] = id
+		}
+	}
+
+	logger.Info("completed reading files_watching.txt")
+
+	logger.Info("reading sha.txt")
+
+	shaDataInBytes, err := os.ReadFile("../../sha.txt")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read sha list : %w", err)
+	}
+
+	allData := strings.Split(string(shaDataInBytes), "]]")
+
+	if len(allData) > 0 {
+
+		for _, v := range allData {
+			if v == "" {
+				continue
+			}
+
+			data := strings.Split(v, "--")
+			path := strings.TrimSpace(data[0])
+			sha := strings.TrimSpace(data[1])
+
+			PathAndSha[path] = sha
+		}
+	}
+
+	logger.Info("completed reading sha.txt")
+
+
+
+
+	logger.Info("completed creating store")
+
+	return &Store{
+		pathWithIds: PathWithIds,
+		parentPaths: ParentPaths,
+		pathAndSha:  PathAndSha,
+		daemonId:    daemonId,
+	}, nil
+}
+
+func (s *Store) AddNewFileToWatching(path string) string {
+	id := uuid.NewString()
+	s.pathWithIds[path] = id
 	return id
 }
 
-func RemoveFromFilesWatching(path string) {
-	delete(PathWithIds, path)
+func (s *Store) RemoveFromFilesWatching(path string) {
+	delete(s.pathWithIds, path)
 }
 
-func GetPath(Id string) string {
+func (s *Store) AlreadyWatching(path string) bool {
+	_, ok := s.pathWithIds[path]
+	return ok
+}
 
-	for path, id := range PathWithIds {
+func (s *Store) GetPath(Id string) string {
+
+	for path, id := range s.pathWithIds {
 		if id == Id {
 			return path
 		}
@@ -80,15 +135,23 @@ func GetPath(Id string) string {
 	return ""
 }
 
-func GetId(path string) string {
-	return PathWithIds[path]
+func (s *Store) GetAllFilesWatching() map[string]string {
+	return s.pathWithIds
 }
 
-func GetFilesWatching() []string {
+func (s *Store) GetAllShas() map[string]string {
+	return s.pathAndSha
+}
+
+func (s *Store) GetWatcherId(path string) string {
+	return s.pathWithIds[path]
+}
+
+func (s *Store) GetFilesWatching() []string {
 
 	var paths []string
 
-	for path := range PathWithIds {
+	for path := range s.pathWithIds {
 		paths = append(paths, path)
 	}
 
@@ -103,20 +166,28 @@ func getParentPathAndSuiteName(path string) (string, string) {
 	return parentPath, suiteName
 }
 
-func GetParentPath(suiteName string) string {
-	return ParentPaths[suiteName]
+func (s *Store) GetParentPath(suiteName string) string {
+	return s.parentPaths[suiteName]
 }
 
-func AddNewSha(path string, sha string) {
+func (s *Store) AddNewSha(path string, sha string) {
 	mu.Lock()
-	PathAndSha[path] = sha
+	s.pathAndSha[path] = sha
 	mu.Unlock()
 }
 
-func GetSha(path string) string {
-	return PathAndSha[path]
+func (s *Store) GetSha(path string) string {
+	return s.pathAndSha[path]
 }
 
-func UpdateSha(path string, sha string) {
-	PathAndSha[path] = sha
+func (s *Store) GetDaemonId() string {
+	return s.daemonId
 }
+
+func (s *Store) SetDaemonId(id string) {
+	s.daemonId = id
+}
+
+// func (s *Store) UpdateSha(path string, sha string) {
+// 	s.pathAndSha[path] = sha
+// }

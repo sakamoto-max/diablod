@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/sakamoto-max/diablod/internals/domain"
+	"github.com/sakamoto-max/diablod/internals/logger"
 	"github.com/sakamoto-max/diablod/internals/store"
 	"github.com/sakamoto-max/diablod/internals/watcher"
 )
@@ -30,9 +30,11 @@ type WatchersManager struct {
 	managerCtx    context.Context
 	managerCancel context.CancelFunc
 	managerWg     *sync.WaitGroup
+	store         *store.Store
+	logger        *logger.Logger
 }
 
-func New(ctx context.Context, workersChan chan<- domain.EventData, daemonChan chan domain.WatcherOperation, watcherTicker *time.Ticker) *WatchersManager {
+func New(ctx context.Context, workersChan chan<- domain.EventData, daemonChan chan domain.WatcherOperation, watcherTicker *time.Ticker, store *store.Store, logger *logger.Logger) *WatchersManager {
 	watchersData := make(map[string]domain.WatcherData)
 	watchersChan := make(chan []domain.EventData, 100)
 	managerCtx, managerCancel := context.WithCancel(context.Background())
@@ -48,13 +50,15 @@ func New(ctx context.Context, workersChan chan<- domain.EventData, daemonChan ch
 		managerCancel: managerCancel,
 		managerWg:     &managerWg,
 		workersChan:   workersChan,
+		store:         store,
+		logger:        logger,
 	}
 }
 
 func (w *WatchersManager) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	log.Println("the watchers manager has started")
+	w.logger.Info("watchers manager has started")
 
 	w.RestartWatchers()
 
@@ -62,12 +66,10 @@ func (w *WatchersManager) Start(wg *sync.WaitGroup) {
 
 	go w.ManageDataFromWatchers(w.managerCtx, w.managerWg)
 
-	fmt.Println("starting the loop")
-
 	for {
 		select {
 		case <-w.Ctx.Done():
-			log.Println("stopping the watchers manager")
+			w.logger.Info("stopping the watchers manager")
 			w.Stop()
 			return
 		case job := <-w.daemonChan:
@@ -75,7 +77,7 @@ func (w *WatchersManager) Start(wg *sync.WaitGroup) {
 
 			case "watch":
 
-				log.Printf("received a request to watch %v", job.Path)
+				w.logger.Infof("received a request to watch %v", job.Path)
 
 				resp, err := w.StartNewWatcher(job.Path)
 				if err != nil {
@@ -83,7 +85,7 @@ func (w *WatchersManager) Start(wg *sync.WaitGroup) {
 						Error: err,
 					}
 
-					log.Printf("request fullfilled got error : %v", err)
+					w.logger.Infof("request fullfilled got error : %v", err)
 
 					continue
 				}
@@ -94,28 +96,24 @@ func (w *WatchersManager) Start(wg *sync.WaitGroup) {
 					WatcherResponse: resp.Response,
 				}
 
-				log.Println("request fullfilled send data to daemon")
-
 			case "unwatch":
 
-				log.Printf("received a request to unwatch %v", job.Path)
+				w.logger.Infof("received a request to unwatch %v", job.Path)
 
 				err := w.StopWatcher(job.Path)
 				if err != nil {
 					w.daemonChan <- domain.WatcherOperation{
 						Error: err,
 					}
-
-					log.Printf("request fullfilled got error : %v", err)
 					continue
 				}
 
 				w.daemonChan <- domain.WatcherOperation{
 					WatcherResponse: fmt.Sprintf("stopped Watching the path : %v", job.Path),
 				}
-				log.Println("request fullfilled send data to daemon")
-
 			}
+
+			w.logger.Info("request fullfilled send data to daemon")
 
 		}
 
@@ -123,74 +121,71 @@ func (w *WatchersManager) Start(wg *sync.WaitGroup) {
 }
 
 func (w *WatchersManager) Stop() {
-	log.Println("stopping all the watchers")
+	w.logger.Info("stopping all the watchers")
 	w.StopAllWatchers()
-	log.Println("all the watchers have stopped")
+	w.logger.Info("all the watchers have stopped")
 
-	log.Println("stopping the data manager")
+	w.logger.Info("stopping the data manager")
 	w.managerCancel()
 	w.managerWg.Wait()
-	log.Println("the data manager of watchers have stopped")
+	w.logger.Info("the data manager of watchers have stopped")
 	close(w.watchersChan)
 }
 
 func (w *WatchersManager) SendDataToWorkers(events []domain.EventData) {
+
 	for _, event := range events {
 		w.workersChan <- event
 	}
-
-	log.Println("sent data to workers")
 }
 
 func (w *WatchersManager) StartNewWatcher(path string) (domain.NewWatcherResp, error) {
+
+	w.logger.Infof("starting new watcher for path : %v", path)
 
 	watching := w.checkIfAlreadyWatching(path)
 	if watching {
 		return domain.NewWatcherResp{}, ErrAlrWatching
 	}
 
-	responseChan := make(chan domain.WatcherResp, 1)
-
 	var wg sync.WaitGroup
 
+	id := w.store.AddNewFileToWatching(path)
+
+	allFilesMd, err := w.WalkDir(path)
+	if err != nil {
+		return domain.NewWatcherResp{}, err
+	}
+
+	rootName := allFilesMd.AllFiles[0].Name
+
+	watcherConfig := watcher.WatcherConfig{
+		Id:        id,
+		AllFiles:  allFilesMd.AllFiles,
+		EventChan: w.watchersChan,
+		Ticker:    w.watcherTicker,
+		Logger:    w.logger,
+	}
+
 	Ctx, cancel := context.WithCancel(context.Background())
-
-	id := store.AddNewFileToWatching(path)
-
 	w.watchersData[id] = domain.WatcherData{
 		Cancel: cancel,
 		Wg:     &wg,
 	}
 
-	allFilePaths, pathsOfTypeFile, pathsOfTypeDir := WalkDir(path)
-
-	rootName := allFilePaths[0].Name
-
-	watcherConfig := watcher.WatcherConfig{
-		Id:         id,
-		CreateChan: responseChan,
-		AllFiles:   allFilePaths,
-		EventChan:  w.watchersChan,
-		Ticker:     w.watcherTicker,
+	watcher, err := watcher.New(Ctx, watcherConfig)
+	if err != nil {
+		return domain.NewWatcherResp{}, fmt.Errorf("failed to make the watcher for path %v : %w", path, err)
 	}
 
 	wg.Add(1)
-
-	go watcher.New(Ctx, watcherConfig).Start(&wg)
-
-	watcherResp := <-responseChan
-
-	close(responseChan)
-
-	if watcherResp.Err != nil {
-		return domain.NewWatcherResp{}, watcherResp.Err
-	}
+	go watcher.Start(&wg)
 
 	var resp domain.NewWatcherResp
 
-	resp.Response = watcherResp.Response
+	resp.Response = fmt.Sprintf("diablo has started watching %v", rootName)
 
-	for _, eachPath := range pathsOfTypeFile {
+	for _, eachPath := range allFilesMd.OnlyFileTypes {
 		resp.Data = append(resp.Data, domain.EventData{
 			RootName: rootName,
 			Name:     domain.NewSuite,
@@ -199,7 +194,7 @@ func (w *WatchersManager) StartNewWatcher(path string) (domain.NewWatcherResp, e
 		})
 	}
 
-	for _, eachPath := range pathsOfTypeDir {
+	for _, eachPath := range allFilesMd.OnlyDirTypes {
 		resp.Data = append(resp.Data, domain.EventData{
 			RootName: rootName,
 			Name:     domain.NewSuite,
@@ -211,12 +206,10 @@ func (w *WatchersManager) StartNewWatcher(path string) (domain.NewWatcherResp, e
 	return resp, nil
 }
 func (w *WatchersManager) checkIfAlreadyWatching(path string) bool {
-	_, ok := store.PathWithIds[path]
-	if !ok {
-		return false
-	}
 
-	return true
+	w.logger.Infof("checking if path %v is already watching", path)
+
+	return w.store.AlreadyWatching(path)
 }
 
 func (w *WatchersManager) StopWatcher(path string) error {
@@ -226,12 +219,12 @@ func (w *WatchersManager) StopWatcher(path string) error {
 		return ErrNotWatching
 	}
 
-	id := store.GetId(path)
+	id := w.store.GetWatcherId(path)
 	watcherData := w.watchersData[id]
 	watcherData.Cancel()
 	watcherData.Wg.Wait()
 
-	store.RemoveFromFilesWatching(path)
+	w.store.RemoveFromFilesWatching(path)
 	delete(w.watchersData, id)
 	return nil
 }
@@ -245,12 +238,14 @@ func (w *WatchersManager) StopAllWatchers() {
 
 func (w *WatchersManager) RestartWatchers() {
 
-	log.Println("restarting the watchers")
+	w.logger.Info("restarting the watchers")
 
-	if len(store.PathWithIds) > 0 {
-		for path, id := range store.PathWithIds {
+	pathsWithIds := w.store.GetAllFilesWatching()
 
-			log.Printf("restarting watcher for path %v and id %v", path, id)
+	if len(pathsWithIds) > 0 {
+		for path, id := range pathsWithIds {
+
+			w.logger.Infof("restarting watcher for path %v and id %v", path, id)
 
 			Ctx, cancel := context.WithCancel(context.Background())
 			var wg sync.WaitGroup
@@ -260,35 +255,37 @@ func (w *WatchersManager) RestartWatchers() {
 				Wg:     &wg,
 			}
 
-			allPaths, _, _ := WalkDir(path)
-
-			responseChan := make(chan domain.WatcherResp, 1)
+			allFilesMd, err := w.WalkDir(path)
+			if err != nil {
+				// w.daemonChan <- domain.WatcherOperation{
+				// 	Error: err,
+				// }
+				// continue
+				// todo
+			}
 
 			watcherConfig := watcher.WatcherConfig{
-				Id:         id,
-				CreateChan: responseChan,
-				AllFiles:   allPaths,
-				EventChan:  w.watchersChan,
-				Ticker:     w.watcherTicker,
+				Id: id,
+				AllFiles:  allFilesMd.AllFiles,
+				EventChan: w.watchersChan,
+				Ticker:    w.watcherTicker,
+				Logger:    w.logger,
+			}
+
+			watcher, err := watcher.New(Ctx, watcherConfig)
+			if err != nil {
+				// todo
 			}
 
 			wg.Add(1)
-			go watcher.New(Ctx, watcherConfig).Start(&wg)
+			go watcher.Start(&wg)
 
-			watcherResp := <-responseChan
-			close(responseChan)
-
-			if watcherResp.Err != nil {
-				log.Println(watcherResp.Err.Error())
-				continue
-			}
-
-			log.Println(watcherResp.Response)
+			w.logger.Infof("the watcher for path %v has restarted", path)
 		}
-		log.Println("all watchers are restarted")
+		w.logger.Info("all watchers are restarted")
 		return
 	} else {
-		log.Println("not watching any files")
+		w.logger.Info("not watching any files")
 	}
 
 }
@@ -296,17 +293,17 @@ func (w *WatchersManager) RestartWatchers() {
 func (w *WatchersManager) ManageDataFromWatchers(Ctx context.Context, wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	log.Println("started watching data from watchers")
+	w.logger.Info("started watching data from watchers")
 	for {
 		select {
 		case <-Ctx.Done():
-			log.Println("draining all the data from the watchers queue")
+			w.logger.Info("draining all the data from the watchers queue")
 			for {
 				select {
 				case data := <-w.watchersChan:
 					w.SendDataToWorkers(data)
 				default:
-					log.Println("all the data from the watchers queue is drained")
+					w.logger.Info("all the data from the watchers queue is drained")
 					return
 				}
 			}
@@ -318,7 +315,9 @@ func (w *WatchersManager) ManageDataFromWatchers(Ctx context.Context, wg *sync.W
 }
 
 // returns all the paths in the directory and the paths which are of type file
-func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd, []domain.FilesMd) {
+func (w *WatchersManager) WalkDir(path string) (*domain.WalkedDir, error) {
+
+	w.logger.Infof("walking the directory : %v", path)
 
 	var onlyDirTypes []domain.FilesMd
 	var allFiles []domain.FilesMd
@@ -326,7 +325,7 @@ func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd, []domain.FilesMd)
 
 	err := filepath.WalkDir(path, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			log.Panicf("error walking the directory in callback func : %v", err)
+			return err
 		}
 
 		if d.IsDir() && d.Name() == ".git" {
@@ -362,8 +361,14 @@ func WalkDir(path string) ([]domain.FilesMd, []domain.FilesMd, []domain.FilesMd)
 		return nil
 	})
 	if err != nil {
-		log.Panicf("error walking the directory : %v", err)
+		return nil, fmt.Errorf("failed to walk the directory %v : %w", path, err)
 	}
 
-	return allFiles, onlyFileTypes, onlyDirTypes
+	w.logger.Infof("completed walking the directory : %v", path)
+
+	return &domain.WalkedDir{
+		AllFiles:      allFiles,
+		OnlyFileTypes: onlyFileTypes,
+		OnlyDirTypes:  onlyDirTypes,
+	}, nil
 }

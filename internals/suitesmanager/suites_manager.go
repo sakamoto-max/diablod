@@ -5,6 +5,7 @@ import (
 
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
+	"github.com/sakamoto-max/diablod/internals/store"
 )
 
 type SuiteManager struct {
@@ -13,11 +14,11 @@ type SuiteManager struct {
 	workersChan     chan domain.EventData
 }
 
-func New(numberOfWorkers int) *SuiteManager {
+func New(numberOfWorkers int, store *store.Store) *SuiteManager {
 
 	workersChan := make(chan domain.EventData, numberOfWorkers*2)
 
-	workers := MakeWorkers(numberOfWorkers, workersChan)
+	workers := MakeWorkers(numberOfWorkers, workersChan, store)
 
 	return &SuiteManager{
 		numberOfWorkers: numberOfWorkers,

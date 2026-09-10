@@ -93,3 +93,14 @@ type StatusResp struct {
 	FilesWatching     []string `json:"filesWatching"`
 	ConnectedToLambda string   `json:"connectedToLambda"`
 }
+
+type ClientRegisterResp struct {
+	Id string `json:"id"`
+}
+
+// type GetSuitesReq struct {
+// 	ClientId string `json:"clientId"`
+// }
+// type Register struct {
+// 	Id string `json:"id"`
+// }

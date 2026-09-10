@@ -3,21 +3,22 @@ package watcher
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/sakamoto-max/diablod/internals/domain"
+	"github.com/sakamoto-max/diablod/internals/logger"
 )
 
 type WatcherConfig struct {
 	Id         string
-	CreateChan chan domain.WatcherResp
+	// CreateChan chan domain.WatcherResp
 	AllFiles   []domain.FilesMd
 	EventChan  chan []domain.EventData
 	Ticker     *time.Ticker
+	Logger     *logger.Logger
 }
 
 type Watcher struct {
@@ -28,6 +29,7 @@ type Watcher struct {
 	senderWg    *sync.WaitGroup
 	fsWatcher   *fsnotify.Watcher
 	filesMd     map[string]domain.FilesMd
+	logger      *logger.Logger
 }
 
 type watcherMd struct {
@@ -49,7 +51,7 @@ type daemonChans struct {
 	eventChan  chan []domain.EventData
 }
 
-func New(ctx context.Context, config WatcherConfig) *Watcher {
+func New(ctx context.Context, config WatcherConfig) (*Watcher, error) {
 
 	watcherMd := watcherMd{
 		id:       config.Id,
@@ -72,10 +74,19 @@ func New(ctx context.Context, config WatcherConfig) *Watcher {
 	}
 
 	daemonChans := daemonChans{
-		createChan: config.CreateChan,
+		// createChan: config.CreateChan,
 		eventChan:  config.EventChan,
 	}
 	var senderWg sync.WaitGroup
+
+	fsWatcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create fsWatcher : %w", err)
+	}
+
+	for _, eachPath := range config.AllFiles {
+		fsWatcher.Add(eachPath.Path)
+	}
 
 	return &Watcher{
 		Md:          watcherMd,
@@ -84,46 +95,29 @@ func New(ctx context.Context, config WatcherConfig) *Watcher {
 		senderWg:    &senderWg,
 		filesMd:     filesMd,
 		eventMaps:   eventMaps,
-	}
+		logger:      config.Logger,
+		fsWatcher:   fsWatcher,
+	}, nil
 }
 
 func (w *Watcher) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
+	defer w.fsWatcher.Close()
 
-	fsWatcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		w.daemonChans.createChan <- domain.WatcherResp{
-			Err: err,
-		}
-		return
-	}
+	w.logger.Infof("watcher has started for suite : %v", w.Md.rootName)
 
-	defer fsWatcher.Close()
-
-	for _, eachPath := range w.filesMd {
-		err := fsWatcher.Add(eachPath.Path)
-		if err != nil {
-			w.daemonChans.createChan <- domain.WatcherResp{
-				Err: err,
-			}
-			return
-		}
-	}
-
-	fmt.Println("watcher has started")
-
-	w.fsWatcher = fsWatcher
 	w.senderWg.Add(1)
 	go w.startSender(w.senderWg)
-	w.sendStartedWatchingResponse()
-	w.senderWg.Add(1)
-	go w.WatchErrChan(wg)
-
+	// w.sendStartedWatchingResponse()
 
 	for {
 		select {
 		case <-w.Md.ctx.Done():
+			w.logger.Infof("shutting down the watcher for suite : %v", w.Md.rootName)
+
 			w.senderWg.Wait()
+
+			w.fsWatcher.Close()
 			return
 		case event := <-w.fsWatcher.Events:
 			fmt.Println(event)
@@ -142,43 +136,64 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 	}
 }
 
-func (w *Watcher) WatchErrChan(wg *sync.WaitGroup) {
-	defer wg.Done()
-	for {
-		select {
-		case <-w.Md.ctx.Done():
-			log.Println("shutting down the watcher err chan")
-			return
-		case err := <-w.fsWatcher.Errors:
-			if err != nil {
-				// todo
-			}
-		}
-	}
-}
+// not gonna use this
+// the main Err that is returned is ErrEventOverflow
+// and I dont think we need to handle it because the watcher wont generate that many events for the chan to overflow
+
+// func (w *Watcher) WatchErrChan(wg *sync.WaitGroup) {
+// 	w.logger.Infof("starting the watcher err chan for suite : %v", w.Md.rootName)
+// 	defer wg.Done()
+// 	for {
+// 		select {
+// 		case <-w.Md.ctx.Done():
+// 			w.logger.Infof("shutting down the watcher err chan of path : %v", w.Md.rootName)
+// 			return
+// 		case err := <-w.fsWatcher.Errors:
+// 			if err != nil {
+// 				if errors.Is(err, fsnotify.ErrEventOverflow) {
+// 					// todo : send the error to the manager and flush all the events and restart the watcher
+// 					continue
+// 				}
+// 				w.logger.Errorf("error from fsnotify : %v", err)
+// 			}
+// 		}
+// 	}
+// }
 
 func (w *Watcher) startSender(wg *sync.WaitGroup) {
+
+	w.logger.Infof("starting the sender for suite : %v", w.Md.rootName)
+
 	defer wg.Done()
 	for {
 		select {
 		case <-w.ticker.C:
-			w.parseEventsAndSendToDaemon()
+			parsedEvents := w.parseEvents()
+			w.sendDataToManager(parsedEvents)
 			w.makeNewEventMaps()
 		case <-w.Md.ctx.Done():
-			w.parseEventsAndSendToDaemon()
+			w.logger.Infof("shutting down the sender for suite : %v", w.Md.rootName)
+
+			w.logger.Infof("flushing the events for suite : %v", w.Md.rootName)
+
+			parsedEvents := w.parseEvents()
+			w.sendDataToManager(parsedEvents)
+
+			w.logger.Infof("the sender for suite %v has stopped", w.Md.rootName)
 			return
 		}
 	}
 }
 
-func (w *Watcher) sendStartedWatchingResponse() {
+// func (w *Watcher) sendStartedWatchingResponse() {
 
-	w.daemonChans.createChan <- domain.WatcherResp{
-		Response: fmt.Sprintf("diablo has started watching %v", w.Md.rootName),
-		Err:      nil,
-	}
+// 	w.daemonChans.createChan <- domain.WatcherResp{
+// 		Response: fmt.Sprintf("diablo has started watching %v", w.Md.rootName),
+// 		Err:      nil,
+// 	}
 
-}
+// 	w.logger.Infof("watcher for suite %w sent response to the manager", w.Md.rootName)
+// }
 
 func (w *Watcher) handleCreate(path string) {
 
@@ -209,6 +224,7 @@ func (w *Watcher) handleCreate(path string) {
 			Type: oldPathMd.Type,
 		}
 
+		w.fsWatcher.Add(path)
 		return
 	}
 
@@ -218,10 +234,7 @@ func (w *Watcher) handleCreate(path string) {
 		RootName: w.Md.rootName,
 	}
 
-	err := w.fsWatcher.Add(path)
-	if err != nil {
-		// todo
-	}
+	w.fsWatcher.Add(path)
 }
 
 func getFileName(path string) string {
@@ -244,6 +257,8 @@ func (w *Watcher) handleDelete(path string) {
 	}
 
 	delete(w.filesMd, path)
+
+	w.fsWatcher.Remove(path)
 }
 
 func (w *Watcher) handleRename(path string) {
@@ -254,12 +269,49 @@ func (w *Watcher) handleRename(path string) {
 	}
 
 	w.eventMaps.tempRenameEvents[path] = struct{}{}
+
+	w.fsWatcher.Remove(path)
 }
 
-func (w *Watcher) parseEventsAndSendToDaemon() {
-	parsedEvents := parseEvents(w.eventMaps)
-	if len(parsedEvents) > 0 {
-		w.daemonChans.eventChan <- parsedEvents
+// func (w *Watcher) parseEventsAndSendToDaemon() {
+// 	parsedEvents := parseEvents(w.eventMaps)
+// 	if len(parsedEvents) > 0 {
+// 		w.daemonChans.eventChan <- parsedEvents
+// 	}
+// }
+
+func (w *Watcher) parseEvents() []domain.EventData {
+	for path := range w.eventMaps.deleteEvents {
+
+		delete(w.eventMaps.writeEvents, path)
+		_, ok := w.eventMaps.createEvents[path]
+		if ok {
+			delete(w.eventMaps.createEvents, path)
+			delete(w.eventMaps.deleteEvents, path)
+		}
+	}
+
+	var AllEvents []domain.EventData
+
+	for _, event := range w.eventMaps.createEvents {
+		AllEvents = append(AllEvents, event)
+	}
+	for _, event := range w.eventMaps.writeEvents {
+		AllEvents = append(AllEvents, event)
+	}
+	for _, event := range w.eventMaps.deleteEvents {
+		AllEvents = append(AllEvents, event)
+	}
+	for _, event := range w.eventMaps.renameEvents {
+		AllEvents = append(AllEvents, event)
+	}
+
+	return AllEvents
+}
+
+func (w *Watcher) sendDataToManager(allData []domain.EventData) {
+	if len(allData) > 0 {
+		w.daemonChans.eventChan <- allData
 	}
 }
 
@@ -270,32 +322,32 @@ func (w *Watcher) makeNewEventMaps() {
 	w.eventMaps.renameEvents = make(map[string]domain.EventData)
 }
 
-func parseEvents(eventMaps eventMaps) []domain.EventData {
+// func parseEvents(eventMaps eventMaps) []domain.EventData {
 
-	for path := range eventMaps.deleteEvents {
+// 	for path := range eventMaps.deleteEvents {
 
-		delete(eventMaps.writeEvents, path)
-		_, ok := eventMaps.createEvents[path]
-		if ok {
-			delete(eventMaps.createEvents, path)
-			delete(eventMaps.deleteEvents, path)
-		}
-	}
+// 		delete(eventMaps.writeEvents, path)
+// 		_, ok := eventMaps.createEvents[path]
+// 		if ok {
+// 			delete(eventMaps.createEvents, path)
+// 			delete(eventMaps.deleteEvents, path)
+// 		}
+// 	}
 
-	var AllEvents []domain.EventData
+// 	var AllEvents []domain.EventData
 
-	for _, event := range eventMaps.createEvents {
-		AllEvents = append(AllEvents, event)
-	}
-	for _, event := range eventMaps.writeEvents {
-		AllEvents = append(AllEvents, event)
-	}
-	for _, event := range eventMaps.deleteEvents {
-		AllEvents = append(AllEvents, event)
-	}
-	for _, event := range eventMaps.renameEvents {
-		AllEvents = append(AllEvents, event)
-	}
+// 	for _, event := range eventMaps.createEvents {
+// 		AllEvents = append(AllEvents, event)
+// 	}
+// 	for _, event := range eventMaps.writeEvents {
+// 		AllEvents = append(AllEvents, event)
+// 	}
+// 	for _, event := range eventMaps.deleteEvents {
+// 		AllEvents = append(AllEvents, event)
+// 	}
+// 	for _, event := range eventMaps.renameEvents {
+// 		AllEvents = append(AllEvents, event)
+// 	}
 
-	return AllEvents
-}
+// 	return AllEvents
+// }
