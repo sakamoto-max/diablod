@@ -76,20 +76,31 @@ func (s *SyncEngine) sendReq() {
 
 		newSuitesReq := s.makeSuitesReq()
 
+		s.logger.Info("sending new suite req to remote server")
+
 		err := s.sendNewSuitesReq(newSuitesReq)
 		if err != nil {
-			s.logger.Info(err.Error())
+			s.logger.Errorf("failed to sync new suites with remote server : %v", err)
+		} else {
+			s.logger.Info("successfully sent new suite req to remote server")
 		}
-
 	}
 
 	if len(s.Events) > 0 {
 		eventsReq := s.makeEventsReq(s.Events)
+
+		s.logger.Info("sending events req to remote server")
+
 		err := s.sendEventsReq(eventsReq)
 		if err != nil {
-			s.logger.Info(err.Error())
+			s.logger.Errorf("failed to sync events with remote server : %v", err)
+			// s.logger.Info(err.Error())
+
+		} else {
+			s.logger.Info("successfully sent events req to remote server")
 		}
 		s.Events = make([]domain.EventData, 0)
+
 	}
 }
 
