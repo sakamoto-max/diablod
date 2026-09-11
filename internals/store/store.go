@@ -124,6 +124,15 @@ func (s *Store) AlreadyWatching(path string) bool {
 	return ok
 }
 
+func (s *Store) GetSuiteName(wholePath string) string {
+	for suiteName, path := range s.parentPaths {
+		if wholePath == path {
+			return suiteName
+		}
+	}
+	return ""
+}
+
 func (s *Store) GetPath(Id string) string {
 
 	for path, id := range s.pathWithIds {

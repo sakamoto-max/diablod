@@ -96,6 +96,21 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 				d.HttpChan <- dto.Http{
 					Status: *response,
 				}
+			case "unwatch":
+				response, err := d.SendToWatchersManager(input.Operation, input.Path)
+				if err != nil {
+					d.HttpChan <- dto.Http{Response: err.Error()}
+					continue
+				}
+
+				err = d.client.SendUnwatch(d.store.GetSuiteName(input.Path), d.store.GetDaemonId())
+				if err != nil {
+					d.HttpChan <- dto.Http{Response: err.Error()}
+					continue
+				}
+
+				d.HttpChan <- dto.Http{Response: response}
+
 			default:
 
 				response, err := d.SendToWatchersManager(input.Operation, input.Path)
@@ -133,10 +148,20 @@ func (d *Daemon) SyncWithLambda() {
 
 	if len(data.Events) > 0 {
 		d.logger.Info("got updates from the remote server")
+
 		d.suitesManager.UpdateSuites(dto.ToDomainEvents(data.Events))
+
+		d.logger.Info("suites have been synced with the remote server")
+
+		err = d.client.SendSynced(d.store.GetDaemonId())
+		if err != nil {
+			// have to expo backoff here
+			d.logger.Errorf("failed to send synced request to the remote server : %v", err)
+		}
 	} else {
 		d.logger.Info("got no new updates from the remote server")
 	}
+
 }
 
 func (d *Daemon) SendToWatchersManager(operation string, path string) (string, error) {

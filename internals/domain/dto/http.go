@@ -102,3 +102,12 @@ type ClientRegisterResp struct {
 type GetUpdatesResp struct {
 	Events  []Event `json:"events"`
 }
+
+type ClientSuiteUnwatchReq struct {
+	ClientId string `json:"clientId"`
+	SuiteName string `json:"suiteName"`
+}
+
+type SyncedReq struct {
+	ClientId string `json:"clientId"`
+}

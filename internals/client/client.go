@@ -119,6 +119,35 @@ func (h *Client) GetSuite(suiteName string) (*dto.Suite, error) {
 	return &response, nil
 }
 
+func (h *Client) SendUnwatch(suiteName string, clientId string) error {
+
+	data := dto.ClientSuiteUnwatchReq{
+		ClientId:  clientId,
+		SuiteName: suiteName,
+	}
+
+	reqDataInBytes, _ := json.Marshal(data)
+
+	url := "http://" + h.host + ":" + h.port + "/unwatch"
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(reqDataInBytes))
+	if err != nil {
+		return fmt.Errorf("failed to create a new request : %w", err)
+	}
+
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send the request :%w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to unwatch the suite")
+		// return fmt.Errorf("request failed got status code : %v", resp.StatusCode)
+	}
+
+	return nil
+}
+
 func (h *Client) IsConnectedToLambda() string {
 
 	connectedToLambda := "yes"
@@ -138,4 +167,33 @@ func (h *Client) IsConnectedToLambda() string {
 	}
 
 	return connectedToLambda
+}
+
+func (h *Client) SendSynced(ClientId string) error {
+
+	reqData := dto.SyncedReq{
+		ClientId: ClientId,
+	}
+
+	jsonData, _ := json.Marshal(reqData)
+
+	url := "http://" + h.host + ":" + h.port + "/synced"
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	if err != nil {
+		return fmt.Errorf("failed to create a new request : %w", err)
+	}
+
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send the request :%w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to sync the suite")
+		// return fmt.Errorf("request failed got status code : %v", resp.StatusCode)
+	}
+
+	return nil
+
 }
