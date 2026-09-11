@@ -12,21 +12,26 @@ import (
 
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
+	"github.com/sakamoto-max/diablod/internals/logger"
 	"github.com/sakamoto-max/diablod/internals/store"
 )
 
 type Worker struct {
+	id          int
 	managerChan <-chan domain.EventData
 	store       *store.Store
+	logger      *logger.Logger
 }
 
-func MakeWorkers(numberOfWorkers int, managerChan <-chan domain.EventData, store *store.Store) []Worker {
+func MakeWorkers(numberOfWorkers int, managerChan <-chan domain.EventData, store *store.Store, logger *logger.Logger) []Worker {
 	var workers []Worker
 
 	for i := 0; i < numberOfWorkers; i++ {
 		workers = append(workers, Worker{
+			id:          i,
 			managerChan: managerChan,
 			store:       store,
+			logger:      logger,
 		})
 	}
 
@@ -40,11 +45,13 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 		if !ok {
 			return
 		}
-
+		w.logger.Infof("SM worker %v got task for suite %v for event type : %v", w.id, data.RootName, data.Name)
+		
 		if parentPath == "" {
 			parentPath = w.store.GetParentPath(data.RootName)
 		}
-
+		
+		
 		switch data.Name {
 		case domain.Renamed:
 			err := renameFile(parentPath, data.Path, data.RenamedTo)
@@ -61,7 +68,7 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 			if err != nil {
 				// todo : handle error
 			}
-
+			
 			w.store.AddNewSha(data.Path, data.Sha)
 		case domain.Created:
 			switch data.FileType {
@@ -82,6 +89,7 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 					// todo : handle error
 				}
 			}
+			w.logger.Infof("SM worker %v completed task for suite %v for event type : %v", w.id, data.RootName, data.Name)
 		}
 	}
 }

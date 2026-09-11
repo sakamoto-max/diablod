@@ -3,7 +3,6 @@ package client
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,10 +10,6 @@ import (
 	"github.com/sakamoto-max/diablod/internals/config"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
 	"github.com/sakamoto-max/diablod/internals/logger"
-)
-
-var (
-	ErrSuiteNotFound = errors.New("suite not found")
 )
 
 type Client struct {
@@ -34,8 +29,7 @@ func New(config *config.Config, logger *logger.Logger) *Client {
 	}
 }
 
-// send client id instead of ip
-func (h *Client) GetUpdates() ([]dto.Event, error) {
+func (h *Client) GetUpdates() (*dto.GetUpdatesResp, error) {
 
 	ip, err := getIpAddress()
 	if err != nil {
@@ -56,21 +50,13 @@ func (h *Client) GetUpdates() ([]dto.Event, error) {
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		// if errors.Is(err, syscall.ECONNREFUSED) {
-		// 	return h.ExpoBackOff()
-		// }
-
 		return nil, fmt.Errorf("failed to send the request :%w", err)
 	}
 
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("error occured : got %v code instead of 200 : %w", resp.StatusCode, err)
-	}
-
-	var response []dto.Event
+	var response dto.GetUpdatesResp
 	json.NewDecoder(resp.Body).Decode(&response)
 
-	return response, err
+	return &response, err
 }
 
 func (h *Client) Register() (string, error) {
@@ -90,11 +76,6 @@ func (h *Client) Register() (string, error) {
 
 	return data.Id, nil
 }
-
-// func (h *Client) ExpoBackOff() ([]dto.Event, error) {
-// 	h.logger.Info("exposing back off")
-// 	return nil, nil
-// }
 
 func getIpAddress() (string, error) {
 	conn, err := net.Dial("udp", "8.8.8.8:80")
@@ -127,16 +108,12 @@ func (h *Client) GetSuite(suiteName string) (*dto.Suite, error) {
 		return nil, fmt.Errorf("failed to send the request :%w", err)
 	}
 
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("error occured : got %v code instead of 200 : %w", resp.StatusCode, err)
-	}
-
 	var response dto.Suite
 
 	json.NewDecoder(resp.Body).Decode(&response)
 
 	if len(response.Files) == 0 {
-		return nil, ErrSuiteNotFound
+		return nil, fmt.Errorf(response.Message)
 	}
 
 	return &response, nil

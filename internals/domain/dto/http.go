@@ -12,8 +12,9 @@ type Http struct {
 }
 
 type Suite struct {
-	Name  string  `json:"name"`
-	Files []Event `json:"files"`
+	Name    string  `json:"name"`
+	Files   []Event `json:"files"`
+	Message string  `json:"message"`
 }
 
 type NewSuiteReq struct {
@@ -98,9 +99,6 @@ type ClientRegisterResp struct {
 	Id string `json:"id"`
 }
 
-// type GetSuitesReq struct {
-// 	ClientId string `json:"clientId"`
-// }
-// type Register struct {
-// 	Id string `json:"id"`
-// }
+type GetUpdatesResp struct {
+	Events  []Event `json:"events"`
+}

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
@@ -40,7 +39,7 @@ func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.
 
 	watchersManager := watchersmanager.New(watchersManagerCtx, workersChan, watcherManagerChan, watcherTicker, store, logger)
 
-	suitesManager := suitesmanager.New(numberOfWorkers, store)
+	suitesManager := suitesmanager.New(numberOfWorkers, store, logger)
 
 	client := client.New(config, logger)
 
@@ -132,9 +131,9 @@ func (d *Daemon) SyncWithLambda() {
 		d.logger.Errorf("failed to get data from lambda : %v", err)
 	}
 
-	if len(data) > 0 {
+	if len(data.Events) > 0 {
 		d.logger.Info("got updates from the remote server")
-		d.suitesManager.UpdateSuites(dto.ToDomainEvents(data))
+		d.suitesManager.UpdateSuites(dto.ToDomainEvents(data.Events))
 	} else {
 		d.logger.Info("got no new updates from the remote server")
 	}
@@ -182,7 +181,7 @@ func (d *Daemon) Sync(suiteName string, parentPath string) error {
 
 	suite, err := d.client.GetSuite(suiteName)
 	if err != nil {
-		return fmt.Errorf("failed to get suite details from lambda : %w", err)
+		return err
 	}
 
 	d.suitesManager.CreateSuite(parentPath, *suite)
