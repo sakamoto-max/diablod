@@ -137,6 +137,7 @@ func (w *WatchersManager) SendDataToWorkers(events []domain.EventData) {
 	for _, event := range events {
 		w.workersChan <- event
 	}
+
 }
 
 func (w *WatchersManager) StartNewWatcher(path string) (domain.NewWatcherResp, error) {
@@ -203,6 +204,8 @@ func (w *WatchersManager) StartNewWatcher(path string) (domain.NewWatcherResp, e
 		})
 	}
 
+	w.store.AddNewParentPath(path)
+
 	return resp, nil
 }
 func (w *WatchersManager) checkIfAlreadyWatching(path string) bool {
@@ -257,10 +260,6 @@ func (w *WatchersManager) RestartWatchers() {
 
 			allFilesMd, err := w.WalkDir(path)
 			if err != nil {
-				// w.daemonChan <- domain.WatcherOperation{
-				// 	Error: err,
-				// }
-				// continue
 				// todo
 			}
 

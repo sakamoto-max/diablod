@@ -24,6 +24,7 @@ type Store struct {
 	parentPaths map[string]string
 	pathAndSha  map[string]string
 	daemonId    string
+	tkn         string
 }
 
 func New(logger *logger.Logger) (*Store, error) {
@@ -33,15 +34,24 @@ func New(logger *logger.Logger) (*Store, error) {
 	PathWithIds := make(map[string]string)
 	ParentPaths := make(map[string]string)
 	PathAndSha := make(map[string]string)
-
+	id := ""
+	tkn := ""
 
 	setupFile, err := os.ReadFile("../../setup.txt")
 	if err != nil {
 		return nil, fmt.Errorf("failed to read setup.txt : %w", err)
 	}
 
-	daemonId := strings.Split(string(setupFile), "\n")[0]
+	if len(setupFile) > 0 {
+		id = strings.Split(string(setupFile), "--")[0]
+		tkn = strings.Split(string(setupFile), "--")[1]
+	}
 
+	fmt.Println(len(setupFile))
+
+	// daemonId := strings.Split(string(setupFile), "\n")[0
+	// daemonId := strings.Split(string(setupFile), "--")[0]
+	// tkn := strings.Split(string(setupFile), "--")[1]
 
 	logger.Info("reading files_watching.txt")
 	pathsInBytes, err := os.ReadFile("../../files_watching.txt")
@@ -96,17 +106,23 @@ func New(logger *logger.Logger) (*Store, error) {
 
 	logger.Info("completed reading sha.txt")
 
-
-
-
 	logger.Info("completed creating store")
 
 	return &Store{
 		pathWithIds: PathWithIds,
 		parentPaths: ParentPaths,
 		pathAndSha:  PathAndSha,
-		daemonId:    daemonId,
+		daemonId:    id,
+		tkn:         tkn,
 	}, nil
+}
+
+func (s *Store) GetToken() string {
+	return s.tkn
+}
+
+func (s *Store) SetToken(tkn string) {
+	s.tkn = tkn
 }
 
 func (s *Store) AddNewFileToWatching(path string) string {
@@ -177,6 +193,11 @@ func getParentPathAndSuiteName(path string) (string, string) {
 
 func (s *Store) GetParentPath(suiteName string) string {
 	return s.parentPaths[suiteName]
+}
+
+func (s *Store) AddNewParentPath(path string) {
+	parentPath, suiteName := getParentPathAndSuiteName(path)
+	s.parentPaths[suiteName] = parentPath
 }
 
 func (s *Store) AddNewSha(path string, sha string) {

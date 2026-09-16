@@ -42,8 +42,6 @@ type app struct {
 
 func NewApp(config *config.Config) *app {
 
-
-
 	// createLogsFile(logger)
 	createSetupFile(config.Logger)
 	createFilesWatching(config.Logger)
@@ -83,7 +81,7 @@ func NewApp(config *config.Config) *app {
 	)
 
 	syncCtx, syncCancel := context.WithCancel(context.Background())
-	syncEngine := syncengine.New(syncCtx, workersAndSyncChan, syncTicker, config.LambdaConfig.Host, config.LambdaConfig.Port, config.Logger)
+	syncEngine := syncengine.New(syncCtx, workersAndSyncChan, syncTicker, config.LambdaConfig.Host, config.LambdaConfig.Port, config.Logger, store)
 
 	// make waitgroups
 	var workersWg sync.WaitGroup
@@ -145,7 +143,6 @@ func (a *app) startHttpServer() {
 
 	a.logger.Info("http server has started at port " + a.HttpServer.Addr)
 
-
 	if err := a.HttpServer.ListenAndServe(); err != nil {
 		if errors.Is(err, http.ErrServerClosed) {
 			return
@@ -199,7 +196,7 @@ func (a *app) shutdown() {
 
 	writeToFilesWatching(a.store.GetAllFilesWatching())
 	writeToShaFiles(a.store.GetAllShas())
-	writeToSetup(a.store.GetDaemonId())
+	writeToSetup(a.store.GetDaemonId(), a.store.GetToken())
 	a.logger.Info("wrote to files")
 
 	close(a.ChanforDaemonAndHandlers)
@@ -208,9 +205,10 @@ func (a *app) shutdown() {
 	a.logger.Info("diablo has stopped")
 }
 
+func writeToSetup(clientId string, tkn string) {
+	data := fmt.Sprintf("%v--%v", clientId, tkn)
 
-func writeToSetup(id string) {
-	err := os.WriteFile("../../setup.txt", []byte(id), 0644)
+	err := os.WriteFile("../../setup.txt", []byte(data), 0644)
 	if err != nil {
 		fmt.Println("failed to write to setup.txt : %w", err)
 	}
@@ -261,7 +259,7 @@ func createSetupFile(logger *logger.Logger) {
 
 	logger.Info("creating setup.txt")
 
-	osFile, err := os.OpenFile("../../setup.txt", os.O_CREATE , os.ModePerm)
+	osFile, err := os.OpenFile("../../setup.txt", os.O_CREATE, os.ModePerm)
 	if err != nil {
 		logger.Fatalf("failed to create setup.txt : %v", err)
 	}

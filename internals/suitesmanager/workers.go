@@ -51,7 +51,6 @@ func (w *Worker) Start(wg *sync.WaitGroup, parentPath string) {
 			parentPath = w.store.GetParentPath(data.RootName)
 		}
 		
-		
 		switch data.Name {
 		case domain.Renamed:
 			err := renameFile(parentPath, data.Path, data.RenamedTo)

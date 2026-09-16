@@ -12,16 +12,15 @@ type Http struct {
 }
 
 type Suite struct {
-	Name    string  `json:"name"`
-	Files   []Event `json:"files"`
-	Message string  `json:"message"`
+	ClientId string  `json:"clientId"`
+	Name     string  `json:"name"`
+	Files    []Event `json:"files"`
+	Message  string  `json:"message"`
 }
 
 type NewSuiteReq struct {
-	Suites []Suite `json:"suites"`
+	Suites   []Suite `json:"suites"`
 }
-
-// func ToNew
 
 type Event struct {
 	SuiteName string `json:"suiteName"`
@@ -95,19 +94,12 @@ type StatusResp struct {
 	ConnectedToLambda string   `json:"connectedToLambda"`
 }
 
-type ClientRegisterResp struct {
-	Id string `json:"id"`
-}
-
 type GetUpdatesResp struct {
-	Events  []Event `json:"events"`
+	Events []Event `json:"events"`
 }
 
 type ClientSuiteUnwatchReq struct {
-	ClientId string `json:"clientId"`
 	SuiteName string `json:"suiteName"`
 }
 
-type SyncedReq struct {
-	ClientId string `json:"clientId"`
-}
+

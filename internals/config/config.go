@@ -17,6 +17,7 @@ type Config struct {
 	WorkersConfig      WorkersConf      `validate:"required"`
 	LambdaConfig       LambdaConf       `validate:"required"`
 	Logger             *logger.Logger
+	RegistrationCode   string `validate:"required"`
 }
 
 type HTTP struct {
@@ -88,6 +89,8 @@ func New() *Config {
 		Port: os.Getenv("LAMBDA_PORT"),
 	}
 
+	registrationCode := os.Getenv("REGISTRATION_CODE")
+
 	config := &Config{
 		HTTP:               http,
 		DiabloConfig:       diabloConfig,
@@ -96,6 +99,7 @@ func New() *Config {
 		WorkersConfig:      workersConfig,
 		LambdaConfig:       lambdaConfig,
 		Logger:             logger,
+		RegistrationCode:   registrationCode,
 	}
 
 	newValidator := validator.New()

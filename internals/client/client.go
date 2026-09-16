@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 
 	"github.com/sakamoto-max/diablod/internals/config"
@@ -29,25 +28,19 @@ func New(config *config.Config, logger *logger.Logger) *Client {
 	}
 }
 
-func (h *Client) GetUpdates() (*dto.GetUpdatesResp, error) {
+func (h *Client) GetUpdates(tkn string) (*dto.GetUpdatesResp, error) {
 
-	ip, err := getIpAddress()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get IP address : %w", err)
-	}
+	url := "http://" + h.host + ":" + h.port + "/updates"
 
-	data := dto.AliveReq{
-		Ip: ip,
-	}
-
-	jsonData, _ := json.Marshal(data)
-
-	url := "http://" + h.host + ":" + h.port + "/alive"
-
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create a new request : %w", err)
 	}
+
+	req.Header.Set("Authorization", tkn)
+
+	h.logger.Infof("sending request to %v", url)
+
 	resp, err := h.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send the request :%w", err)
@@ -59,37 +52,31 @@ func (h *Client) GetUpdates() (*dto.GetUpdatesResp, error) {
 	return &response, err
 }
 
-func (h *Client) Register() (string, error) {
+func (h *Client) Register(resistrationCode string) (*dto.ClientRegisterResp, error) {
+
+	input := dto.ClientRegisterReq{
+		RegistrationCode: resistrationCode,
+	}
+
+	jsonData, _ := json.Marshal(input)
 
 	url := "http://" + h.host + ":" + h.port + "/register"
-	req, err := http.NewRequest("POST", url, nil)
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
 	if err != nil {
-		return "", fmt.Errorf("failed to create a new request : %w", err)
+		return nil, fmt.Errorf("failed to create a new request : %w", err)
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("failed to send the request :%w", err)
+		return nil, fmt.Errorf("failed to send the request :%w", err)
 	}
 
 	var data dto.ClientRegisterResp
 	json.NewDecoder(resp.Body).Decode(&data)
 
-	return data.Id, nil
+	return &data, nil
 }
 
-func getIpAddress() (string, error) {
-	conn, err := net.Dial("udp", "8.8.8.8:80")
-	if err != nil {
-		return "", fmt.Errorf("failed to get IP address : %w", err)
-	}
-	defer conn.Close()
-
-	localAddr := conn.LocalAddr().(*net.UDPAddr)
-
-	return localAddr.IP.String(), nil
-}
-
-func (h *Client) GetSuite(suiteName string) (*dto.Suite, error) {
+func (h *Client) GetSuite(suiteName string, tkn string) (*dto.Suite, error) {
 	input := dto.Suite{
 		Name: suiteName,
 	}
@@ -102,6 +89,8 @@ func (h *Client) GetSuite(suiteName string) (*dto.Suite, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create a new request : %w", err)
 	}
+
+	req.Header.Set("Authorization", tkn)
 
 	resp, err := h.client.Do(req)
 	if err != nil {
@@ -119,10 +108,9 @@ func (h *Client) GetSuite(suiteName string) (*dto.Suite, error) {
 	return &response, nil
 }
 
-func (h *Client) SendUnwatch(suiteName string, clientId string) error {
+func (h *Client) SendUnwatch(suiteName string, tkn string) error {
 
 	data := dto.ClientSuiteUnwatchReq{
-		ClientId:  clientId,
 		SuiteName: suiteName,
 	}
 
@@ -134,6 +122,8 @@ func (h *Client) SendUnwatch(suiteName string, clientId string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create a new request : %w", err)
 	}
+
+	req.Header.Set("Authorization", tkn)
 
 	resp, err := h.client.Do(req)
 	if err != nil {
@@ -148,7 +138,7 @@ func (h *Client) SendUnwatch(suiteName string, clientId string) error {
 	return nil
 }
 
-func (h *Client) IsConnectedToLambda() string {
+func (h *Client) IsConnectedToLambda(tkn string) string {
 
 	connectedToLambda := "yes"
 
@@ -160,6 +150,8 @@ func (h *Client) IsConnectedToLambda() string {
 		connectedToLambda = "no"
 	}
 
+	req.Header.Set("Authorization", tkn)
+
 	_, err = h.client.Do(req)
 	if err != nil {
 		h.logger.Errorf("failed to send request to lambda : %w", err)
@@ -169,20 +161,16 @@ func (h *Client) IsConnectedToLambda() string {
 	return connectedToLambda
 }
 
-func (h *Client) SendSynced(ClientId string) error {
-
-	reqData := dto.SyncedReq{
-		ClientId: ClientId,
-	}
-
-	jsonData, _ := json.Marshal(reqData)
+func (h *Client) SendSynced(tkn string) error {
 
 	url := "http://" + h.host + ":" + h.port + "/synced"
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+	req, err := http.NewRequest("POST", url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create a new request : %w", err)
 	}
+
+	req.Header.Set("Authorization", tkn)
 
 	resp, err := h.client.Do(req)
 	if err != nil {

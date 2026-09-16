@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ type Daemon struct {
 	WorkersChan           chan<- domain.EventData
 	store                 *store.Store
 	logger                *logger.Logger
+	registrationCode      string
 }
 
 func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.EventData, watcherTicker *time.Ticker, numberOfWorkers int, config *config.Config, store *store.Store, logger *logger.Logger) *Daemon {
@@ -55,6 +57,7 @@ func New(ctx context.Context, HttpChan chan dto.Http, workersChan chan<- domain.
 		suitesManager:         suitesManager,
 		logger:                logger,
 		store:                 store,
+		registrationCode:      config.RegistrationCode,
 	}
 }
 
@@ -63,7 +66,7 @@ func (d *Daemon) Start(wg *sync.WaitGroup) {
 	defer wg.Done()
 	d.logger.Info("daemon has started")
 
-	if d.store.GetDaemonId() == "" {
+	if d.store.GetDaemonId() == "" && d.store.GetToken() == "" {
 		d.RegisterWithLambda()
 	} else {
 		d.SyncWithLambda()
@@ -130,18 +133,19 @@ func (d *Daemon) RegisterWithLambda() {
 
 	d.logger.Info("registering with the remote server")
 
-	id, err := d.client.Register()
+	idAndTkn, err := d.client.Register(d.registrationCode)
 	if err != nil {
 		d.logger.Errorf("failed to register to the remote server : %v", err)
 	}
 
-	d.logger.Infof("daemon has registered with the remote server with id : %v", id)
+	d.logger.Infof("daemon has registered with the remote server with id : %v", idAndTkn.ClientId)
 
-	d.store.SetDaemonId(id)
+	d.store.SetDaemonId(idAndTkn.ClientId)
+	d.store.SetToken(idAndTkn.Token)
 }
 
 func (d *Daemon) SyncWithLambda() {
-	data, err := d.client.GetUpdates()
+	data, err := d.client.GetUpdates(d.store.GetToken())
 	if err != nil {
 		d.logger.Errorf("failed to get data from lambda : %v", err)
 	}
@@ -153,15 +157,13 @@ func (d *Daemon) SyncWithLambda() {
 
 		d.logger.Info("suites have been synced with the remote server")
 
-		err = d.client.SendSynced(d.store.GetDaemonId())
+		err = d.client.SendSynced(d.store.GetToken())
 		if err != nil {
-			// have to expo backoff here
 			d.logger.Errorf("failed to send synced request to the remote server : %v", err)
 		}
 	} else {
 		d.logger.Info("got no new updates from the remote server")
 	}
-
 }
 
 func (d *Daemon) SendToWatchersManager(operation string, path string) (string, error) {
@@ -191,7 +193,7 @@ func (d *Daemon) stop() {
 
 func (d *Daemon) Status() *dto.StatusResp {
 
-	connectedToLambda := d.client.IsConnectedToLambda()
+	connectedToLambda := d.client.IsConnectedToLambda(d.store.GetToken())
 
 	response := dto.StatusResp{
 		DeamonStatus:      "running",
@@ -204,11 +206,21 @@ func (d *Daemon) Status() *dto.StatusResp {
 
 func (d *Daemon) Sync(suiteName string, parentPath string) error {
 
-	suite, err := d.client.GetSuite(suiteName)
+	suite, err := d.client.GetSuite(suiteName, d.store.GetToken())
 	if err != nil {
 		return err
 	}
 
 	d.suitesManager.CreateSuite(parentPath, *suite)
+
+	path := filepath.Join(parentPath, suiteName)
+
+	resp, err := d.watchersManager.StartNewWatcher(path)
+	if err != nil {
+		d.logger.Errorf("failed to start new watcher : %v", err)
+	}
+
+	d.logger.Info(resp.Response)
+
 	return nil
 }

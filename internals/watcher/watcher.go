@@ -13,12 +13,11 @@ import (
 )
 
 type WatcherConfig struct {
-	Id         string
-	// CreateChan chan domain.WatcherResp
-	AllFiles   []domain.FilesMd
-	EventChan  chan []domain.EventData
-	Ticker     *time.Ticker
-	Logger     *logger.Logger
+	Id        string
+	AllFiles  []domain.FilesMd
+	EventChan chan []domain.EventData
+	Ticker    *time.Ticker
+	Logger    *logger.Logger
 }
 
 type Watcher struct {
@@ -74,8 +73,7 @@ func New(ctx context.Context, config WatcherConfig) (*Watcher, error) {
 	}
 
 	daemonChans := daemonChans{
-		// createChan: config.CreateChan,
-		eventChan:  config.EventChan,
+		eventChan: config.EventChan,
 	}
 	var senderWg sync.WaitGroup
 
@@ -108,19 +106,15 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 
 	w.senderWg.Add(1)
 	go w.startSender(w.senderWg)
-	// w.sendStartedWatchingResponse()
 
 	for {
 		select {
 		case <-w.Md.ctx.Done():
 			w.logger.Infof("shutting down the watcher for suite : %v", w.Md.rootName)
-
 			w.senderWg.Wait()
-
 			w.fsWatcher.Close()
 			return
 		case event := <-w.fsWatcher.Events:
-			fmt.Println(event)
 			switch {
 			case event.Op.Has(fsnotify.Create):
 				w.handleCreate(event.Name)
@@ -136,30 +130,6 @@ func (w *Watcher) Start(wg *sync.WaitGroup) {
 	}
 }
 
-// not gonna use this
-// the main Err that is returned is ErrEventOverflow
-// and I dont think we need to handle it because the watcher wont generate that many events for the chan to overflow
-
-// func (w *Watcher) WatchErrChan(wg *sync.WaitGroup) {
-// 	w.logger.Infof("starting the watcher err chan for suite : %v", w.Md.rootName)
-// 	defer wg.Done()
-// 	for {
-// 		select {
-// 		case <-w.Md.ctx.Done():
-// 			w.logger.Infof("shutting down the watcher err chan of path : %v", w.Md.rootName)
-// 			return
-// 		case err := <-w.fsWatcher.Errors:
-// 			if err != nil {
-// 				if errors.Is(err, fsnotify.ErrEventOverflow) {
-// 					// todo : send the error to the manager and flush all the events and restart the watcher
-// 					continue
-// 				}
-// 				w.logger.Errorf("error from fsnotify : %v", err)
-// 			}
-// 		}
-// 	}
-// }
-
 func (w *Watcher) startSender(wg *sync.WaitGroup) {
 
 	w.logger.Infof("starting the sender for suite : %v", w.Md.rootName)
@@ -168,9 +138,11 @@ func (w *Watcher) startSender(wg *sync.WaitGroup) {
 	for {
 		select {
 		case <-w.ticker.C:
-			parsedEvents := w.parseEvents()
-			w.sendDataToManager(parsedEvents)
-			w.makeNewEventMaps()
+			if len(w.eventMaps.createEvents) > 0 || len(w.eventMaps.writeEvents) > 0 || len(w.eventMaps.deleteEvents) > 0 || len(w.eventMaps.renameEvents) > 0 {
+				parsedEvents := w.parseEvents()
+				w.sendDataToManager(parsedEvents)
+				w.makeNewEventMaps()
+			}
 		case <-w.Md.ctx.Done():
 			w.logger.Infof("shutting down the sender for suite : %v", w.Md.rootName)
 
@@ -184,16 +156,6 @@ func (w *Watcher) startSender(wg *sync.WaitGroup) {
 		}
 	}
 }
-
-// func (w *Watcher) sendStartedWatchingResponse() {
-
-// 	w.daemonChans.createChan <- domain.WatcherResp{
-// 		Response: fmt.Sprintf("diablo has started watching %v", w.Md.rootName),
-// 		Err:      nil,
-// 	}
-
-// 	w.logger.Infof("watcher for suite %w sent response to the manager", w.Md.rootName)
-// }
 
 func (w *Watcher) handleCreate(path string) {
 
@@ -272,13 +234,6 @@ func (w *Watcher) handleRename(path string) {
 
 	w.fsWatcher.Remove(path)
 }
-
-// func (w *Watcher) parseEventsAndSendToDaemon() {
-// 	parsedEvents := parseEvents(w.eventMaps)
-// 	if len(parsedEvents) > 0 {
-// 		w.daemonChans.eventChan <- parsedEvents
-// 	}
-// }
 
 func (w *Watcher) parseEvents() []domain.EventData {
 	for path := range w.eventMaps.deleteEvents {

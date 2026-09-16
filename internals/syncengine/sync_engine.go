@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sakamoto-max/diablod/internals/logger"
+	"github.com/sakamoto-max/diablod/internals/store"
 
 	"github.com/sakamoto-max/diablod/internals/domain"
 	"github.com/sakamoto-max/diablod/internals/domain/dto"
@@ -25,9 +26,10 @@ type SyncEngine struct {
 	Events        []domain.EventData
 	NewSuiteEvent []domain.EventData
 	logger        *logger.Logger
+	store         *store.Store
 }
 
-func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ticker, lambdaHost string, lambdaPort string, logger *logger.Logger) *SyncEngine {
+func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ticker, lambdaHost string, lambdaPort string, logger *logger.Logger, store *store.Store) *SyncEngine {
 	client := &http.Client{}
 
 	return &SyncEngine{
@@ -40,6 +42,7 @@ func New(ctx context.Context, workersChan chan domain.EventData, ticker *time.Ti
 		Events:        make([]domain.EventData, 0),
 		NewSuiteEvent: make([]domain.EventData, 0),
 		logger:        logger,
+		store:         store,
 	}
 }
 
@@ -94,8 +97,6 @@ func (s *SyncEngine) sendReq() {
 		err := s.sendEventsReq(eventsReq)
 		if err != nil {
 			s.logger.Errorf("failed to sync events with remote server : %v", err)
-			// s.logger.Info(err.Error())
-
 		} else {
 			s.logger.Info("successfully sent events req to remote server")
 		}
@@ -126,7 +127,10 @@ func (s *SyncEngine) makeSuitesReq() []byte {
 		newSuitesReq.Suites = append(newSuitesReq.Suites, newSuite)
 	}
 
-	jsonData, _ := json.Marshal(newSuitesReq)
+	jsonData, err := json.Marshal(newSuitesReq)
+	if err != nil {
+		s.logger.Errorf("failed to marshal new suites request : %v", err)
+	}
 
 	return jsonData
 }
@@ -153,6 +157,8 @@ func (s *SyncEngine) sendNewSuitesReq(data []byte) error {
 		return fmt.Errorf("failed to create a new request : %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	
+	req.Header.Set("Authorization", s.store.GetToken())
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -175,6 +181,7 @@ func (s *SyncEngine) sendEventsReq(data []byte) error {
 		return fmt.Errorf("failed to create a new request : %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", s.store.GetToken())
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send request : %w", err)
